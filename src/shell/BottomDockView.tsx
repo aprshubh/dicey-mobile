@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useState } from 'react';
+import React, { memo, startTransition, useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -7,18 +7,29 @@ import {
   View,
   type LayoutChangeEvent,
 } from 'react-native';
+import { router } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import Animated, {
+  Easing,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withSpring,
+  withTiming,
+  type SharedValue,
 } from 'react-native-reanimated';
 import { useAccount } from '../features/account/account-store';
-import { hapticSelect } from '../shared/ui/haptics';
-import { useTheme } from '../shared/ui/theme';
-import { FooterWaveArt } from '../shared/ui/skia/BackdropArt';
+import { gameName } from '../features/game/game-name';
+import { useMatch } from '../features/offline/match-store';
+import { OfflineSetup } from '../features/offline/OfflineSetup';
+import { usePrefs } from '../features/settings/preferences';
+import type { OfflineMode } from '../shared/domain/types';
+import { hapticPrimary, hapticSelect, hapticTap } from '../shared/ui/haptics';
+import { Btn, Label } from '../shared/ui/primitives';
+import { RaisedButton } from '../shared/ui/RaisedButton';
+import { Sheet } from '../shared/ui/Sheet';
+import { StickyFooterShell } from '../shared/ui/StickyFooterShell';
 import { VectorIcon, type VectorIconName } from '../shared/ui/skia/VectorIcons';
+import { forest, forestMid, ink, lime, limeBorder, useTheme } from '../shared/ui/theme';
 
 type TabName = 'index' | 'friends' | 'rules' | 'profile';
 
@@ -29,50 +40,43 @@ const TABS: { name: TabName; label: string; icon: VectorIconName }[] = [
   { name: 'profile', label: 'Profile', icon: 'user' },
 ];
 
-const DOCK_PAD = 6;
 const TAB_GAP = 4;
-const PILL_SPRING = {
-  damping: 22,
-  stiffness: 320,
-  mass: 0.7,
-};
-const ICON_SPRING = {
-  damping: 18,
-  stiffness: 300,
-  mass: 0.7,
+const PILL_TIMING = {
+  duration: 165,
+  easing: Easing.out(Easing.cubic),
 };
 
 const DockTabButton = memo(function DockTabButton({
   tab,
+  index,
+  sliderIndex,
   active,
   showBadge,
   badge,
   activeColor,
   idleColor,
-  reduced,
   onPress,
 }: {
   tab: (typeof TABS)[number];
+  index: number;
+  sliderIndex: SharedValue<number>;
   active: boolean;
   showBadge: boolean;
   badge: number;
   activeColor: string;
   idleColor: string;
-  reduced: boolean;
   onPress: () => void;
 }) {
-  const focus = useSharedValue(active ? 1 : 0);
-
-  useEffect(() => {
-    focus.value = reduced ? (active ? 1 : 0) : withSpring(active ? 1 : 0, ICON_SPRING);
-  }, [active, reduced, focus]);
-
-  const iconAnimStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateY: -1.5 * focus.value },
-      { scale: 1 + 0.08 * focus.value },
-    ],
-  }));
+  const iconAnimStyle = useAnimatedStyle(() => {
+    const dist = Math.abs(sliderIndex.value - index);
+    const focus = dist < 1 ? 1 - dist : 0;
+    return {
+      transform: [
+        { translateY: -1.5 * focus },
+        { scale: 1 + 0.08 * focus },
+      ],
+    };
+  });
 
   return (
     <Pressable
@@ -85,7 +89,7 @@ const DockTabButton = memo(function DockTabButton({
       <Animated.View style={iconAnimStyle}>
         <VectorIcon
           name={tab.icon}
-          size={22}
+          size={21}
           color={active ? activeColor : idleColor}
         />
         {showBadge && <View style={styles.badgeDot} />}
@@ -112,102 +116,235 @@ export default function BottomDockView({
   const t = useTheme();
   const { width: winWidth } = useWindowDimensions();
   const reduced = useReducedMotion();
+  const game = usePrefs((s) => s.gameType);
+  const savedGame = useMatch((s) => (s.game?.phase === 'finished' ? undefined : s.game?.gameType));
   const badge = useAccount(
     (s) => (s.friends?.incomingRequests.length ?? 0) + (s.friends?.roomInvites.length ?? 0),
   );
 
-  const [dockWidth, setDockWidth] = useState(() => Math.min(winWidth - 32, 408));
+  const [playSheetOpen, setPlaySheetOpen] = useState(false);
+  const [offlineMode, setOfflineMode] = useState<OfflineMode | null>(null);
+  const [rowWidth, setRowWidth] = useState(() => Math.min(winWidth - 28, 460));
 
   const activeRouteName = state.routes[state.index]?.name;
+  const isHome = activeRouteName === 'index';
   const activeIndex = Math.max(
     0,
     TABS.findIndex((tab) => tab.name === activeRouteName),
   );
 
+  const tabWidth = Math.max(0, (rowWidth - TAB_GAP * (TABS.length - 1)) / TABS.length);
+
   const sliderIndex = useSharedValue(activeIndex);
+  const tabWidthSV = useSharedValue(tabWidth);
+  const lastTargetIndex = useRef(activeIndex);
 
   useEffect(() => {
-    sliderIndex.value = reduced ? activeIndex : withSpring(activeIndex, PILL_SPRING);
+    tabWidthSV.value = tabWidth;
+  }, [tabWidth, tabWidthSV]);
+
+  useEffect(() => {
+    if (lastTargetIndex.current === activeIndex) return;
+    lastTargetIndex.current = activeIndex;
+    sliderIndex.value = reduced ? activeIndex : withTiming(activeIndex, PILL_TIMING);
   }, [activeIndex, reduced, sliderIndex]);
 
-  const innerWidth = Math.max(0, dockWidth - DOCK_PAD * 2);
-  const tabWidth = (innerWidth - TAB_GAP * (TABS.length - 1)) / TABS.length;
-
   const pillAnimStyle = useAnimatedStyle(() => ({
-    width: tabWidth,
+    width: tabWidthSV.value,
     transform: [
       {
-        translateX: sliderIndex.value * (tabWidth + TAB_GAP),
+        translateX: sliderIndex.value * (tabWidthSV.value + TAB_GAP),
       },
     ],
   }));
 
-  const pillBg = t.dark ? '#1c221d' : '#ffffff';
-  const pillBorder = t.dark ? '#2d372f' : '#e4ead9';
-  const activeTabBg = t.dark ? 'rgba(142, 224, 36, 0.18)' : '#e2f2ca';
-  const activeTabColor = t.dark ? '#a8eb34' : '#2c6812';
-  const idleTabColor = t.dark ? '#98a39a' : '#646c65';
-  const bottomPad = Math.max(insets.bottom, 12);
+  const activeTabBg = t.dark ? 'rgba(142, 224, 36, 0.16)' : '#e4f3cc';
+  const activeTabColor = t.dark ? '#a8eb34' : forestMid;
+  const idleTabColor = t.dark ? '#93a095' : '#646d65';
 
-  const onDockLayout = (e: LayoutChangeEvent) => {
+  const onTabRowLayout = (e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;
     if (w > 0) {
-      setDockWidth((prev) => (Math.abs(prev - w) > 0.5 ? w : prev));
+      setRowWidth((prev) => (Math.abs(prev - w) > 0.5 ? w : prev));
     }
   };
 
   return (
-    <View pointerEvents="box-none" style={[styles.outer, { paddingBottom: bottomPad }]}>
-      {/* Soft two-layer pastel-green footer hills extending through bottom gesture area */}
-      <FooterWaveArt width={winWidth} height={108 + bottomPad} dark={t.dark} />
+    <>
+      <View pointerEvents="box-none" style={styles.outer}>
+        <StickyFooterShell bottomInset={insets.bottom}>
+          {isHome && (
+            <View style={styles.ctaWrap}>
+              <RaisedButton
+                fill={lime}
+                edge={t.dark ? '#d2ff62' : limeBorder}
+                radius={16}
+                depth={2}
+                accessibilityLabel={`Play ${gameName(game)}`}
+                onPress={() => {
+                  hapticPrimary();
+                  setPlaySheetOpen(true);
+                }}
+                faceStyle={styles.playBtnFace}
+              >
+                <View style={styles.playBtnInner}>
+                  <View style={styles.playIconBadge}>
+                    <VectorIcon name="play" size={14} color={lime} />
+                  </View>
+                  <Text style={styles.playBtnTitle}>
+                    Play {gameName(game)}
+                  </Text>
+                  {savedGame && (
+                    <View style={styles.resumeTag}>
+                      <Text style={styles.resumeTagText}>Resume</Text>
+                    </View>
+                  )}
+                </View>
+              </RaisedButton>
+            </View>
+          )}
 
-      <View
-        onLayout={onDockLayout}
-        style={[styles.dock, { backgroundColor: pillBg, borderColor: pillBorder }]}
-      >
-        {/* Sliding spring active pill indicator */}
-        {tabWidth > 0 && (
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              styles.slidingPill,
-              { backgroundColor: activeTabBg },
-              pillAnimStyle,
-            ]}
-          />
-        )}
+          <View onLayout={onTabRowLayout} style={styles.tabRow}>
+            {tabWidth > 0 && (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.slidingPill,
+                  { backgroundColor: activeTabBg },
+                  pillAnimStyle,
+                ]}
+              />
+            )}
 
-        {TABS.map((tab, idx) => {
-          const route = state.routes.find((r) => r.name === tab.name);
-          return (
-            <DockTabButton
-              key={tab.name}
-              tab={tab}
-              active={idx === activeIndex}
-              showBadge={tab.name === 'friends' && badge > 0}
-              badge={badge}
-              activeColor={activeTabColor}
-              idleColor={idleTabColor}
-              reduced={reduced}
-              onPress={() => {
-                if (!route) return;
-                const event = emitter.emit({
-                  type: 'tabPress',
-                  target: route.key,
-                  canPreventDefault: true,
-                });
-                if (idx !== activeIndex && !event.defaultPrevented) {
-                  // Start spring on the exact touch frame before React commits
-                  sliderIndex.value = reduced ? idx : withSpring(idx, PILL_SPRING);
-                  hapticSelect();
-                  navigateToTab(route.key);
-                }
-              }}
-            />
-          );
-        })}
+            {TABS.map((tab, idx) => {
+              const route = state.routes.find((r) => r.name === tab.name);
+              return (
+                <DockTabButton
+                  key={tab.name}
+                  tab={tab}
+                  index={idx}
+                  sliderIndex={sliderIndex}
+                  active={idx === activeIndex}
+                  showBadge={tab.name === 'friends' && badge > 0}
+                  badge={badge}
+                  activeColor={activeTabColor}
+                  idleColor={idleTabColor}
+                  onPress={() => {
+                    if (!route) return;
+                    const event = emitter.emit({
+                      type: 'tabPress',
+                      target: route.key,
+                      canPreventDefault: true,
+                    });
+                    if (idx !== activeIndex && !event.defaultPrevented) {
+                      lastTargetIndex.current = idx;
+                      sliderIndex.value = reduced ? idx : withTiming(idx, PILL_TIMING);
+                      hapticSelect();
+                      startTransition(() => {
+                        navigateToTab(route.key);
+                      });
+                    }
+                  }}
+                />
+              );
+            })}
+          </View>
+        </StickyFooterShell>
       </View>
-    </View>
+
+      {playSheetOpen && (
+        <Sheet
+          compact
+          title={`Play ${gameName(game)}`}
+          onClose={() => setPlaySheetOpen(false)}
+        >
+          {savedGame && (
+            <View
+              style={[
+                styles.sheetGroup,
+                { backgroundColor: t.softGreen, borderColor: t.mintBorder },
+              ]}
+            >
+              <View style={{ flex: 1, gap: 2 }}>
+                <Label bold size={15} color={t.softGreenInk}>
+                  Match in progress
+                </Label>
+                <Label size={12.5} color={t.soft}>
+                  Continue your saved {gameName(savedGame)} table
+                </Label>
+              </View>
+              <Btn
+                compact
+                accent={lime}
+                title="Resume"
+                onPress={() => {
+                  setPlaySheetOpen(false);
+                  hapticTap();
+                  router.push('/game/offline');
+                }}
+              />
+            </View>
+          )}
+
+          <View style={styles.sheetSection}>
+            <Label bold size={13} color={t.soft} style={styles.sheetSectionLabel}>
+              ONLINE MULTIPLAYER
+            </Label>
+            <View style={styles.sheetActionRow}>
+              <View style={{ flex: 1 }}>
+                <Btn
+                  title="Create Room"
+                  accent={lime}
+                  onPress={() => {
+                    setPlaySheetOpen(false);
+                    router.push('/lobby?action=create');
+                  }}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Btn
+                  title="Join Code"
+                  onPress={() => {
+                    setPlaySheetOpen(false);
+                    router.push('/lobby?action=join');
+                  }}
+                />
+              </View>
+            </View>
+          </View>
+
+          <View style={styles.sheetSection}>
+            <Label bold size={13} color={t.soft} style={styles.sheetSectionLabel}>
+              OFFLINE MODES
+            </Label>
+            <View style={styles.sheetActionRow}>
+              <View style={{ flex: 1 }}>
+                <Btn
+                  title="Vs. Computer"
+                  onPress={() => {
+                    setPlaySheetOpen(false);
+                    setOfflineMode('vs-computer');
+                  }}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Btn
+                  title="Pass & Play"
+                  onPress={() => {
+                    setPlaySheetOpen(false);
+                    setOfflineMode('pass-and-play');
+                  }}
+                />
+              </View>
+            </View>
+          </View>
+        </Sheet>
+      )}
+
+      {offlineMode && (
+        <OfflineSetup mode={offlineMode} onClose={() => setOfflineMode(null)} />
+      )}
+    </>
   );
 }
 
@@ -217,45 +354,76 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingTop: 14,
   },
-  dock: {
+  ctaWrap: {
     width: '100%',
-    maxWidth: 408,
+    paddingBottom: 2,
+  },
+  playBtnFace: {
+    width: '100%',
+    minHeight: 48,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  playBtnInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 9,
+  },
+  playIconBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: forest,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  playBtnTitle: {
+    fontFamily: 'SpaceGrotesk_700Bold',
+    fontSize: 16.5,
+    letterSpacing: -0.3,
+    color: ink,
+  },
+  resumeTag: {
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(20, 25, 22, 0.12)',
+  },
+  resumeTagText: {
+    fontFamily: 'SpaceGrotesk_700Bold',
+    fontSize: 11,
+    color: forest,
+  },
+  tabRow: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderRadius: 30,
-    borderWidth: 1,
-    padding: DOCK_PAD,
     gap: TAB_GAP,
-    shadowColor: '#23341b',
-    shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: 0.11,
-    shadowRadius: 12,
-    elevation: 5,
   },
   slidingPill: {
     position: 'absolute',
-    left: DOCK_PAD,
-    top: DOCK_PAD,
-    bottom: DOCK_PAD,
-    borderRadius: 24,
+    left: 0,
+    top: 0,
+    bottom: 0,
+    borderRadius: 16,
   },
   tab: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 8,
-    borderRadius: 24,
+    paddingVertical: 7,
+    borderRadius: 16,
     gap: 3,
     zIndex: 1,
   },
   tabLabel: {
     fontFamily: 'SpaceGrotesk_500Medium',
-    fontSize: 12,
+    fontSize: 11.5,
   },
   tabLabelActive: {
     fontFamily: 'SpaceGrotesk_700Bold',
@@ -272,6 +440,24 @@ const styles = StyleSheet.create({
     borderColor: '#ffffff',
   },
   pressed: {
-    opacity: 0.8,
+    opacity: 0.78,
+  },
+  sheetGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  sheetSection: {
+    gap: 8,
+  },
+  sheetSectionLabel: {
+    letterSpacing: 0.6,
+  },
+  sheetActionRow: {
+    flexDirection: 'row',
+    gap: 10,
   },
 });

@@ -41,8 +41,12 @@ export type RealtimeListener = (event: RealtimeEvent) => void;
 
 export class RealtimeClient {
   private static readonly MAX_CACHED_CHAT_ROOMS = 10;
+  private static readonly SUBSCRIBE_ACK_TIMEOUT_MS = 5000;
+  private static readonly MAX_SUBSCRIBE_ATTEMPTS = 2;
   private socket: WebSocket | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private subscribeAckTimer: ReturnType<typeof setTimeout> | null = null;
+  private subscribeAttempts = 0;
   private listeners: Set<RealtimeListener> = new Set();
   private currentRoomId: string | null = null;
   private subscribedRoomId: string | null = null;
@@ -123,6 +127,7 @@ export class RealtimeClient {
     }
     this.connectionGeneration += 1;
     this.subscribedRoomId = null;
+    this.clearSubscribeAckTimer();
     this.latencyMs = null;
     this.stopPing();
     if (this.socket) {
@@ -177,6 +182,7 @@ export class RealtimeClient {
         const data = JSON.parse(event.data) as RealtimeEvent;
         if (data.type === 'room:subscribed' && data.roomId === this.currentRoomId) {
           this.subscribedRoomId = this.currentRoomId;
+          this.clearSubscribeAckTimer();
         }
         if (data.serverTime) {
           syncServerClock(data.serverTime);
@@ -205,6 +211,7 @@ export class RealtimeClient {
       if (this.socket !== socket) return;
       this.socket = null;
       this.subscribedRoomId = null;
+      this.clearSubscribeAckTimer();
       this.latencyMs = null;
       this.stopPing();
       if (this.shouldReconnect && this.connectionGeneration === generation) {
@@ -243,11 +250,49 @@ export class RealtimeClient {
     }, delayMs);
   }
 
+  private clearSubscribeAckTimer() {
+    if (this.subscribeAckTimer !== null) {
+      clearTimeout(this.subscribeAckTimer);
+      this.subscribeAckTimer = null;
+    }
+    this.subscribeAttempts = 0;
+  }
+
+  private armSubscribeAckTimer(roomId: string, generation: number) {
+    if (this.subscribeAckTimer !== null) {
+      clearTimeout(this.subscribeAckTimer);
+      this.subscribeAckTimer = null;
+    }
+    this.subscribeAckTimer = setTimeout(() => {
+      this.subscribeAckTimer = null;
+      if (
+        this.connectionGeneration !== generation ||
+        this.currentRoomId !== roomId ||
+        this.isSubscribedTo(roomId)
+      ) {
+        return;
+      }
+      if (
+        this.subscribeAttempts < RealtimeClient.MAX_SUBSCRIBE_ATTEMPTS &&
+        this.socket?.readyState === WebSocket.OPEN
+      ) {
+        this.subscribeAttempts += 1;
+        this.socket.send(JSON.stringify({ type: 'room:subscribe', roomId }));
+        this.armSubscribeAckTimer(roomId, generation);
+      } else {
+        trackEvent('room_subscribe_ack_timeout', { roomId });
+        this.reconnectNow();
+      }
+    }, RealtimeClient.SUBSCRIBE_ACK_TIMEOUT_MS);
+  }
+
   subscribe(roomId: string) {
     if (this.currentRoomId !== roomId) this.subscribedRoomId = null;
     this.currentRoomId = roomId;
+    this.clearSubscribeAckTimer();
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
       this.socket.send(JSON.stringify({ type: 'room:subscribe', roomId }));
+      this.armSubscribeAckTimer(roomId, this.connectionGeneration);
     }
   }
 
@@ -255,6 +300,7 @@ export class RealtimeClient {
     if (this.currentRoomId !== roomId) return;
     this.currentRoomId = null;
     this.subscribedRoomId = null;
+    this.clearSubscribeAckTimer();
     if (this.socket?.readyState === WebSocket.OPEN) {
       this.socket.send(JSON.stringify({ type: 'room:unsubscribe', roomId }));
     }
@@ -342,6 +388,7 @@ export class RealtimeClient {
     }
     this.currentRoomId = null;
     this.subscribedRoomId = null;
+    this.clearSubscribeAckTimer();
     this.chatHistoryByRoom.clear();
     this.setConnectionStatus('disconnected');
   }

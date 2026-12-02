@@ -2,7 +2,8 @@ import { fetch } from 'expo/fetch';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { origin } from './config';
-import { createTransport, type Tokens } from './transport';
+import { ApiError, createTransport, type Tokens } from './transport';
+import { useStatusGate } from '../app-config/status-gate-store';
 
 const key = 'dicey.tokens.' + origin.replace(/[^a-zA-Z0-9.-]/g, '_');
 export const vault = {
@@ -16,10 +17,19 @@ export const vault = {
   },
 };
 export const sessionEvents = new Set<() => void>();
-export const request = createTransport(
+const baseRequest = createTransport(
   origin + '/api/v1',
   fetch,
   vault,
   () => sessionEvents.forEach((fn) => fn()),
   { cookieSession: Platform.OS === 'web' },
 );
+export const request: typeof baseRequest = (path, init) => {
+  const { onlineBlocked, blockReason } = useStatusGate.getState();
+  if (onlineBlocked && path !== '/auth/logout') {
+    return Promise.reject(
+      new ApiError(blockReason || 'Online features are temporarily unavailable.', 503, 'ONLINE_SUSPENDED'),
+    );
+  }
+  return baseRequest(path, init);
+};

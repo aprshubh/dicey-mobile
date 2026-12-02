@@ -47,7 +47,8 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
           Something went wrong
         </Label>
         <Label size={14} color={t.soft}>
-          {error.message || 'An unexpected error occurred.'}
+          Dicey ran into an unexpected display or runtime issue. Your progress is safe — tap Try
+          again to reload this screen.
         </Label>
         <Btn title="Try again" accent={lime} onPress={() => void retry()} />
       </Card>

@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
+import { Linking, View } from 'react-native';
 import { authApi } from './api';
 import { ApiError } from '../../shared/network/transport';
+import { getLegalLinks } from '../../shared/app-config/legal';
 import { useAccount } from './account-store';
 import { Screen } from '../../shared/ui/Screen';
 import { Card, Label, Btn } from '../../shared/ui/primitives';
 import { Field, Choices } from '../../shared/ui/fields';
-import { lime } from '../../shared/ui/theme';
+import { lime, row, useTheme } from '../../shared/ui/theme';
 import { useAction } from '../../shared/hooks/useAction';
 const titles = {
   login: 'Sign in to Play Online',
@@ -25,6 +27,8 @@ export function AuthScreen({ onSuccess }: { onSuccess?: () => void }) {
     [availability, setAvailability] = useState(''),
     [wait, setWait] = useState(0);
   const a = useAction();
+  const t = useTheme();
+  const { privacyUrl, termsUrl } = getLegalLinks();
   useEffect(() => {
     if (!wait) return;
     const id = setTimeout(() => setWait(wait - 1), 1000);
@@ -187,6 +191,27 @@ export function AuthScreen({ onSuccess }: { onSuccess?: () => void }) {
         )}
         {!['login', 'register'].includes(mode) && (
           <Btn title="Back to sign in" onPress={() => switchTo('login')} />
+        )}
+        {(mode === 'login' || mode === 'register') && (
+          <View style={{ gap: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: t.divider }}>
+            <Label size={12.5} color={t.soft}>
+              {mode === 'register'
+                ? 'By creating an account, you confirm you are at least 13 years old and agree to our Terms of Service and Privacy Policy.'
+                : 'Review how Dicey handles your account data:'}
+            </Label>
+            <View style={row}>
+              <Btn
+                compact
+                title="Privacy policy"
+                onPress={() => a.run(() => Linking.openURL(privacyUrl))}
+              />
+              <Btn
+                compact
+                title="Terms of service"
+                onPress={() => a.run(() => Linking.openURL(termsUrl))}
+              />
+            </View>
+          </View>
         )}
       </Card>
     </Screen>

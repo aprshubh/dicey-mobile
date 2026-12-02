@@ -1,34 +1,22 @@
 import { useCallback } from 'react';
-import { Easing } from 'react-native';
 import { Tabs, type BottomTabBarProps } from 'expo-router/js-tabs';
-import { useReducedMotion } from 'react-native-reanimated';
 import { BottomDock } from './BottomDock';
 import { useTheme } from '../shared/ui/theme';
 
-const TAB_TRANSITION_SPEC = {
-  animation: 'timing' as const,
-  config: {
-    duration: 95,
-    easing: Easing.out(Easing.cubic),
-  },
-};
-
 export default function TabsLayout() {
   const t = useTheme();
-  const reduced = useReducedMotion();
 
   const renderTabBar = useCallback((props: BottomTabBarProps) => <BottomDock {...props} />, []);
 
   return (
     <Tabs
-      detachInactiveScreens={false}
+      detachInactiveScreens
       tabBar={renderTabBar}
       screenOptions={{
         headerShown: false,
-        lazy: false,
+        lazy: true,
         freezeOnBlur: true,
-        animation: reduced ? 'none' : 'fade',
-        transitionSpec: TAB_TRANSITION_SPEC,
+        animation: 'none',
         sceneStyle: { backgroundColor: t.bg },
       }}
     >

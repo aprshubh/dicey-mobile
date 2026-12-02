@@ -9,6 +9,8 @@
     "icon": "./assets/images/icon.png",
     "android": {
       "package": "in.dicey.arcade",
+      "versionCode": 1,
+      "edgeToEdgeEnabled": true,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/icon.png",
         "backgroundColor": "#fbf7ef"
@@ -19,6 +21,13 @@
         "ACCESS_NETWORK_STATE",
         "CHANGE_NETWORK_STATE",
         "VIBRATE"
+      ],
+      "blockedPermissions": [
+        "android.permission.CAMERA",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "com.google.android.gms.permission.AD_ID"
       ],
       "intentFilters": [
         {

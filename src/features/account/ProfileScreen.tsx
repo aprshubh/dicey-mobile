@@ -171,7 +171,11 @@ function Profile() {
 
       {deleting && (
         <Sheet title="Delete account" compact onClose={() => setDeleting(false)}>
-          <Label>Account deletion is permanent. Confirm with the code sent to your email.</Label>
+          <Label>
+            Account deletion is permanent and cannot be undone. Your profile, credentials, friends
+            list, match stats, and local room data will be deleted. Moderation reports may be
+            retained up to 90 days for safety compliance. Confirm with the code sent to your email.
+          </Label>
           <Btn
             title={codeSent ? 'Resend email code' : 'Send email code'}
             disabled={deleteAction.busy}

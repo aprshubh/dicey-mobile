@@ -1,4 +1,4 @@
-import { NativeModules } from 'react-native';
+import { NativeModules, PermissionsAndroid, Platform } from 'react-native';
 import type { VoiceRuntime } from './voice-runtime';
 
 function loadWebRTC(): typeof import('react-native-webrtc') | null {
@@ -8,10 +8,28 @@ function loadWebRTC(): typeof import('react-native-webrtc') | null {
   return require('react-native-webrtc');
 }
 
+async function ensureMicPermission(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  const permission = PermissionsAndroid.PERMISSIONS.RECORD_AUDIO;
+  if (await PermissionsAndroid.check(permission)) return;
+  const granted = await PermissionsAndroid.request(permission, {
+    title: 'Microphone access for voice chat',
+    message:
+      'Dicey only uses your microphone while you unmute in an online room. Audio is never recorded or stored.',
+    buttonPositive: 'Allow',
+    buttonNegative: 'Not now',
+  });
+  if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+    throw new Error('Microphone permission denied. Enable it in Android Settings to use voice chat.');
+  }
+}
+
 const rtc = loadWebRTC();
 export const voiceRuntime: VoiceRuntime | null = rtc && {
-  captureMic: async () =>
-    (await rtc.mediaDevices.getUserMedia({ audio: true, video: false })) as unknown as MediaStream,
+  captureMic: async () => {
+    await ensureMicPermission();
+    return (await rtc.mediaDevices.getUserMedia({ audio: true, video: false })) as unknown as MediaStream;
+  },
   releaseMic(stream) {
     const native = stream as unknown as import('react-native-webrtc').MediaStream;
     native.getTracks().forEach((track) => track.stop());

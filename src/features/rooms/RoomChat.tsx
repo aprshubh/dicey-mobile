@@ -8,12 +8,13 @@ import { Choices, Field } from '../../shared/ui/fields';
 import { useAction } from '../../shared/hooks/useAction';
 import { roomsApi, type RoomReportReason } from './api';
 import { noBlockedPlayers, toggleBlockedPlayer, useBlockedPlayers } from './blocked-players';
+import { usePrefs } from '../settings/preferences';
 import { lime, useTheme } from '../../shared/ui/theme';
 import { normalizeChatText } from './chat-messages';
 
 const quickMessages = ['GG!', 'Nice roll! 🎲', 'Hurry up! ⏳', 'Oops 😅', 'Watch out! 👀', '😂'];
 
-export function RoomChat({ roomId, players, messages, userId, connected, historyLoaded, sending, draft, onDraftChange, error, onSend, onClose }: {
+export function RoomChat({ roomId, players, messages, userId, connected, historyLoaded, sending, readOnly = false, draft, onDraftChange, error, onSend, onClose }: {
   roomId: string;
   players: { id: string; name: string }[];
   messages: ChatMessage[];
@@ -21,6 +22,7 @@ export function RoomChat({ roomId, players, messages, userId, connected, history
   connected: boolean;
   historyLoaded: boolean;
   sending: boolean;
+  readOnly?: boolean;
   draft: string;
   onDraftChange: (draft: string) => void;
   error: string;
@@ -30,12 +32,13 @@ export function RoomChat({ roomId, players, messages, userId, connected, history
   const theme = useTheme();
   const list = useRef<BottomSheetScrollViewMethods>(null);
   const nearBottom = useRef(true);
-  const [showPlayers, setShowPlayers] = useState(false);
+  const [showPlayers, setShowPlayers] = useState(readOnly);
   const [report, setReport] = useState<{ player: { id: string; name: string }; messageId?: string }>();
   const [reason, setReason] = useState<RoomReportReason>('harassment');
   const moderation = useAction();
+  const chatPolicyAccepted = usePrefs((state) => state.chatPolicyAccepted);
   const blocked = useBlockedPlayers((state) => state.byAccount[userId] ?? noBlockedPlayers);
-  const disabled = !connected || !historyLoaded || sending;
+  const disabled = readOnly || !chatPolicyAccepted || !connected || !historyLoaded || sending;
 
   function send(text: string, fromDraft = false) {
     if (!disabled && onSend(text, fromDraft)) nearBottom.current = true;
@@ -56,59 +59,86 @@ export function RoomChat({ roomId, players, messages, userId, connected, history
         },
       }}
       footer={
-        <>
-          {(!connected || !!error) && (
-            <Label size={13} accessibilityLiveRegion="polite">
-              {error || 'Connecting to room chat…'}
+        readOnly ? (
+          <Label size={13} color={theme.soft}>
+            Match ended · Chat is read-only. You can still review messages, report, or block players.
+          </Label>
+        ) : !chatPolicyAccepted ? (
+          <View style={{ gap: 8 }}>
+            <Label bold size={14}>
+              Chat & voice guidelines
             </Label>
-          )}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ gap: 6 }}
-          >
-            {quickMessages.map((message) => (
-              <Pressable
-                key={message}
-                accessibilityRole="button"
-                accessibilityState={{ disabled }}
-                disabled={disabled}
-                onPress={() => send(message)}
-                style={({ pressed }) => ({ minHeight: 44, justifyContent: 'center', opacity: disabled || pressed ? 0.55 : 1 })}
-              >
-                <Label size={12} bold style={{ borderRadius: 14, paddingVertical: 5, paddingHorizontal: 9, backgroundColor: theme.muted }}>
-                  {message}
-                </Label>
-              </Pressable>
-            ))}
-          </ScrollView>
-          <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
-            <View style={{ flex: 1 }}>
-              <Field
-                inSheet
-                title="Message"
-                hideTitle
-                placeholder="Type a message"
-                value={draft}
-                maxLength={200}
-                returnKeyType="send"
-                submitBehavior="submit"
-                onChangeText={onDraftChange}
-                onSubmitEditing={() => send(draft, true)}
-              />
-            </View>
+            <Label size={12.5} color={theme.soft}>
+              Be respectful to other players. Harassment, hate speech, threats, and spam are not
+              allowed. You can report messages or block players at any time.
+            </Label>
             <Btn
-              title={sending ? 'Sending…' : 'Send'}
+              title="Accept chat guidelines"
               accent={lime}
-              disabled={disabled || !normalizeChatText(draft)}
-              onPress={() => send(draft, true)}
+              onPress={() => usePrefs.setState({ chatPolicyAccepted: true })}
             />
           </View>
-        </>
+        ) : (
+          <>
+            {(!connected || !!error) && (
+              <Label size={13} accessibilityLiveRegion="polite">
+                {error || 'Connecting to room chat…'}
+              </Label>
+            )}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ gap: 6 }}
+            >
+              {quickMessages.map((message) => (
+                <Pressable
+                  key={message}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled }}
+                  disabled={disabled}
+                  onPress={() => send(message)}
+                  style={({ pressed }) => ({ minHeight: 44, justifyContent: 'center', opacity: disabled || pressed ? 0.55 : 1 })}
+                >
+                  <Label size={12} bold style={{ borderRadius: 14, paddingVertical: 5, paddingHorizontal: 9, backgroundColor: theme.muted }}>
+                    {message}
+                  </Label>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+              <View style={{ flex: 1 }}>
+                <Field
+                  inSheet
+                  title="Message"
+                  hideTitle
+                  placeholder="Type a message"
+                  value={draft}
+                  maxLength={200}
+                  returnKeyType="send"
+                  submitBehavior="submit"
+                  onChangeText={onDraftChange}
+                  onSubmitEditing={() => send(draft, true)}
+                />
+              </View>
+              <Btn
+                title={sending ? 'Sending…' : 'Send'}
+                accent={lime}
+                disabled={disabled || !normalizeChatText(draft)}
+                onPress={() => send(draft, true)}
+              />
+            </View>
+          </>
+        )
       }
     >
       <Btn compact title={showPlayers ? 'Hide player safety' : 'Player safety'} onPress={() => setShowPlayers(!showPlayers)} />
+      {showPlayers && (
+        <Label size={12.5} color={theme.soft}>
+          Keep chat and voice respectful. Harassment, hate speech, and spam are not allowed. Block
+          hides a player immediately; reports are reviewed by our moderation team.
+        </Label>
+      )}
       {showPlayers && players.filter(({ id }) => id !== userId).map((player) => (
         <View key={player.id} style={{ gap: 4 }}>
           <Label bold>{player.name}</Label>
@@ -141,7 +171,7 @@ export function RoomChat({ roomId, players, messages, userId, connected, history
       {!!moderation.message && <Label accessibilityLiveRegion="polite">{moderation.message}</Label>}
       {messages.length === 0 && (
         <Label color={theme.soft} accessibilityLiveRegion="polite">
-          {historyLoaded ? 'No messages yet.' : 'Loading messages…'}
+          {historyLoaded || readOnly ? 'No messages yet.' : 'Loading messages…'}
         </Label>
       )}
       {messages.map((message, idx) => {

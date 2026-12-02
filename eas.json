@@ -29,7 +29,12 @@
       "autoIncrement": true,
       "channel": "production",
       "env": {
-        "EXPO_PUBLIC_APP_ENV": "production"
+        "EXPO_PUBLIC_APP_ENV": "production",
+        "EXPO_PUBLIC_PRIVACY_URL": "https://www.dicey.in/privacy",
+        "EXPO_PUBLIC_TERMS_URL": "https://www.dicey.in/terms",
+        "EXPO_PUBLIC_DELETE_ACCOUNT_URL": "https://www.dicey.in/delete-account",
+        "EXPO_PUBLIC_SUPPORT_URL": "mailto:support@dicey.in",
+        "EXPO_PUBLIC_STATUS_URL": "https://www.dicey.in/app-status.json"
       },
       "android": {
         "buildType": "app-bundle"

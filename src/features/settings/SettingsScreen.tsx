@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Linking, Switch, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import Slider from '@react-native-community/slider';
@@ -5,11 +6,12 @@ import { usePrefs } from './preferences';
 import { useAccount } from '../account/account-store';
 import { noBlockedPlayers, toggleBlockedPlayer, useBlockedPlayers } from '../rooms/blocked-players';
 import { getAppInfo } from '../../shared/app-config/app-info';
+import { getLegalLinks } from '../../shared/app-config/legal';
 import { Btn, Card, Label, PillBadge } from '../../shared/ui/primitives';
 import { Choices } from '../../shared/ui/fields';
 import { Screen } from '../../shared/ui/Screen';
 import { forestMid, limeBorder, row, useTheme } from '../../shared/ui/theme';
-import { hapticMicroTick, hapticToggle } from '../../shared/ui/haptics';
+import { hapticToggle } from '../../shared/ui/haptics';
 import { useAction } from '../../shared/hooks/useAction';
 
 const TOGGLE_LABELS = {
@@ -31,10 +33,9 @@ export default function Settings() {
   const p = usePrefs(),
     t = useTheme(),
     a = useAction(),
+    [draftVolumes, setDraftVolumes] = useState<Partial<Record<keyof typeof SLIDER_LABELS, number>>>({}),
     appInfo = getAppInfo(),
-    privacy = process.env.EXPO_PUBLIC_PRIVACY_URL?.trim(),
-    terms = process.env.EXPO_PUBLIC_TERMS_URL?.trim(),
-    support = process.env.EXPO_PUBLIC_SUPPORT_URL?.trim();
+    { privacyUrl: privacy, termsUrl: terms, supportUrl: support } = getLegalLinks();
 
   const openSupport = () =>
     a.run(async () => {
@@ -100,32 +101,40 @@ export default function Settings() {
         <Label bold size={17}>
           Volume Mixer
         </Label>
-        {(['sfxVolume', 'musicVolume', 'voiceVolume'] as const).map((k) => (
-          <View key={k} style={{ gap: 2 }}>
-            <View style={[row, { justifyContent: 'space-between' }]}>
-              <Label bold size={13.5} color={t.soft}>
-                {SLIDER_LABELS[k]}
-              </Label>
-              <PillBadge text={`${Math.round(p[k] * 100)}%`} />
-            </View>
-            <Slider
-              accessibilityLabel={SLIDER_LABELS[k]}
-              minimumValue={0}
-              maximumValue={1}
-              step={0.05}
-              value={p[k]}
-              onValueChange={(v) => {
-                if (v !== p[k]) {
+        {(['sfxVolume', 'musicVolume', 'voiceVolume'] as const).map((k) => {
+          const displayed = draftVolumes[k] ?? p[k];
+          return (
+            <View key={k} style={{ gap: 2 }}>
+              <View style={[row, { justifyContent: 'space-between' }]}>
+                <Label bold size={13.5} color={t.soft}>
+                  {SLIDER_LABELS[k]}
+                </Label>
+                <PillBadge text={`${Math.round(displayed * 100)}%`} />
+              </View>
+              <Slider
+                accessibilityLabel={SLIDER_LABELS[k]}
+                minimumValue={0}
+                maximumValue={1}
+                step={0.05}
+                value={displayed}
+                onValueChange={(v) => {
+                  setDraftVolumes((prev) => (prev[k] === v ? prev : { ...prev, [k]: v }));
+                }}
+                onSlidingComplete={(v) => {
                   usePrefs.setState({ [k]: v });
-                  hapticMicroTick();
-                }
-              }}
-              minimumTrackTintColor={forestMid}
-              maximumTrackTintColor={t.divider}
-              thumbTintColor={limeBorder}
-            />
-          </View>
-        ))}
+                  setDraftVolumes((prev) => {
+                    const next = { ...prev };
+                    delete next[k];
+                    return next;
+                  });
+                }}
+                minimumTrackTintColor={forestMid}
+                maximumTrackTintColor={t.divider}
+                thumbTintColor={limeBorder}
+              />
+            </View>
+          );
+        })}
       </Card>
 
       <Card>
@@ -150,10 +159,17 @@ export default function Settings() {
             }
           />
         </View>
-        {!!userId && blocked.length > 0 && (
+        <View style={[row, { paddingTop: 6, borderTopWidth: 1, borderTopColor: t.divider }]}>
+          <Btn compact title="Contact support" onPress={openSupport} />
+          <Btn compact title="Privacy policy" onPress={() => a.run(() => Linking.openURL(privacy))} />
+          <Btn compact title="Terms of service" onPress={() => a.run(() => Linking.openURL(terms))} />
+        </View>
+      </Card>
+
+      {!!userId && blocked.length > 0 && (
         <Card>
           <Label bold size={17}>Blocked players</Label>
-          <Label size={13}>Blocked players’ chat and voice are hidden on this device.</Label>
+          <Label size={13} color={t.soft}>Blocked players’ chat and voice are hidden on this device.</Label>
           {blocked.map((player) => (
             <View key={player.id} style={row}>
               <Label style={{ flex: 1 }}>{player.name}</Label>
@@ -162,18 +178,6 @@ export default function Settings() {
           ))}
         </Card>
       )}
-      {(privacy || terms || support) && (
-          <View style={[row, { paddingTop: 6, borderTopWidth: 1, borderTopColor: t.divider }]}>
-            {support && <Btn compact title="Contact support" onPress={openSupport} />}
-            {privacy && (
-              <Btn compact title="Privacy policy" onPress={() => a.run(() => Linking.openURL(privacy))} />
-            )}
-            {terms && (
-              <Btn compact title="Terms of service" onPress={() => a.run(() => Linking.openURL(terms))} />
-            )}
-          </View>
-        )}
-      </Card>
 
       <Label size={13} color={t.soft} style={{ textAlign: 'center', marginTop: 4 }}>
         Dicey is a free board game. No real-money wagering.

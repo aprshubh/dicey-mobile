@@ -27,7 +27,15 @@ export type VectorIconName =
   | 'user'
   | 'chevron'
   | 'back'
-  | 'close';
+  | 'close'
+  | 'play'
+  | 'chat'
+  | 'volume'
+  | 'volumeOff'
+  | 'mic'
+  | 'micOff'
+  | 'haptics'
+  | 'dice';
 
 /**
  * Reusable Skia vector icons used across the entire app — zero PNGs.
@@ -234,6 +242,167 @@ export const VectorIcon = memo(function VectorIcon({
           <Group>
             <Line p1={vec(7, 7)} p2={vec(17, 17)} color={color} strokeWidth={2.2} strokeCap="round" />
             <Line p1={vec(17, 7)} p2={vec(7, 17)} color={color} strokeWidth={2.2} strokeCap="round" />
+          </Group>
+        )}
+
+        {name === 'play' && (
+          <Path
+            path="M 7.5 5.4 C 7.5 4.5, 8.5 4, 9.3 4.5 L 18.8 10.9 C 19.5 11.4, 19.5 12.6, 18.8 13.1 L 9.3 19.5 C 8.5 20, 7.5 19.5, 7.5 18.6 Z"
+            color={color}
+          />
+        )}
+
+        {name === 'chat' && (
+          <Group>
+            <Path
+              path="M 4.5 6.8 C 4.5 5.2, 5.8 4, 7.4 4 L 16.6 4 C 18.2 4, 19.5 5.2, 19.5 6.8 L 19.5 14.2 C 19.5 15.8, 18.2 17, 16.6 17 L 10.6 17 L 6.2 20.2 C 5.5 20.7, 4.5 20.2, 4.5 19.3 Z"
+              style="stroke"
+              strokeWidth={1.85}
+              strokeJoin="round"
+              strokeCap="round"
+              color={color}
+            />
+            <Circle cx={9} cy={10.5} r={1.05} color={color} />
+            <Circle cx={12} cy={10.5} r={1.05} color={color} />
+            <Circle cx={15} cy={10.5} r={1.05} color={color} />
+          </Group>
+        )}
+
+        {name === 'volume' && (
+          <Group>
+            <Path
+              path="M 4.5 9.5 L 8.2 9.5 L 13 5.5 L 13 18.5 L 8.2 14.5 L 4.5 14.5 Z"
+              style="stroke"
+              strokeWidth={1.85}
+              strokeJoin="round"
+              color={color}
+            />
+            <Path
+              path="M 16.2 8.8 C 17.6 10.3, 17.6 13.7, 16.2 15.2"
+              style="stroke"
+              strokeWidth={1.85}
+              strokeCap="round"
+              color={color}
+            />
+            <Path
+              path="M 18.8 6.4 C 21.2 9.3, 21.2 14.7, 18.8 17.6"
+              style="stroke"
+              strokeWidth={1.85}
+              strokeCap="round"
+              color={color}
+            />
+          </Group>
+        )}
+
+        {name === 'volumeOff' && (
+          <Group>
+            <Path
+              path="M 4.5 9.5 L 8.2 9.5 L 13 5.5 L 13 18.5 L 8.2 14.5 L 4.5 14.5 Z"
+              style="stroke"
+              strokeWidth={1.85}
+              strokeJoin="round"
+              color={color}
+            />
+            <Line p1={vec(16.2, 9.2)} p2={vec(20.6, 14.8)} color={color} strokeWidth={1.9} strokeCap="round" />
+            <Line p1={vec(20.6, 9.2)} p2={vec(16.2, 14.8)} color={color} strokeWidth={1.9} strokeCap="round" />
+          </Group>
+        )}
+
+        {name === 'mic' && (
+          <Group>
+            <RoundedRect
+              x={8.8}
+              y={3.6}
+              width={6.4}
+              height={10.2}
+              r={3.2}
+              style="stroke"
+              strokeWidth={1.85}
+              color={color}
+            />
+            <Path
+              path="M 6.2 11.4 C 6.2 14.8, 8.8 17.2, 12 17.2 C 15.2 17.2, 17.8 14.8, 17.8 11.4"
+              style="stroke"
+              strokeWidth={1.85}
+              strokeCap="round"
+              color={color}
+            />
+            <Line p1={vec(12, 17.2)} p2={vec(12, 20.4)} color={color} strokeWidth={1.85} strokeCap="round" />
+            <Line p1={vec(9, 20.4)} p2={vec(15, 20.4)} color={color} strokeWidth={1.85} strokeCap="round" />
+          </Group>
+        )}
+
+        {name === 'micOff' && (
+          <Group>
+            <RoundedRect
+              x={8.8}
+              y={3.6}
+              width={6.4}
+              height={10.2}
+              r={3.2}
+              style="stroke"
+              strokeWidth={1.8}
+              color={color}
+            />
+            <Path
+              path="M 6.2 11.4 C 6.2 14.8, 8.8 17.2, 12 17.2 C 15.2 17.2, 17.8 14.8, 17.8 11.4"
+              style="stroke"
+              strokeWidth={1.8}
+              strokeCap="round"
+              color={color}
+            />
+            <Line p1={vec(12, 17.2)} p2={vec(12, 20.4)} color={color} strokeWidth={1.8} strokeCap="round" />
+            <Line p1={vec(4.5, 4.5)} p2={vec(19.5, 19.5)} color={color} strokeWidth={1.9} strokeCap="round" />
+          </Group>
+        )}
+
+        {name === 'haptics' && (
+          <Group>
+            <RoundedRect
+              x={8.2}
+              y={4.2}
+              width={7.6}
+              height={15.6}
+              r={2}
+              style="stroke"
+              strokeWidth={1.85}
+              color={color}
+            />
+            <Line p1={vec(11, 17)} p2={vec(13, 17)} color={color} strokeWidth={1.8} strokeCap="round" />
+            <Path
+              path="M 5.4 8.2 C 4.2 10.2, 4.2 13.8, 5.4 15.8"
+              style="stroke"
+              strokeWidth={1.8}
+              strokeCap="round"
+              color={color}
+            />
+            <Path
+              path="M 18.6 8.2 C 19.8 10.2, 19.8 13.8, 18.6 15.8"
+              style="stroke"
+              strokeWidth={1.8}
+              strokeCap="round"
+              color={color}
+            />
+          </Group>
+        )}
+
+        {name === 'dice' && (
+          <Group>
+            <RoundedRect
+              x={4}
+              y={4}
+              width={16}
+              height={16}
+              r={3.8}
+              style="stroke"
+              strokeWidth={1.9}
+              color={color}
+            />
+            <Circle cx={8.5} cy={8.5} r={1.25} color={color} />
+            <Circle cx={15.5} cy={8.5} r={1.25} color={color} />
+            <Circle cx={12} cy={12} r={1.25} color={color} />
+            <Circle cx={8.5} cy={15.5} r={1.25} color={color} />
+            <Circle cx={15.5} cy={15.5} r={1.25} color={color} />
           </Group>
         )}
       </Group>

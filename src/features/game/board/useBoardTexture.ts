@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { PixelRatio } from 'react-native';
 import { SpaceGrotesk_700Bold } from '@expo-google-fonts/space-grotesk/700Bold';
 import {
@@ -12,8 +12,21 @@ import {
 import { drawLudoBoard } from './drawLudoBoard';
 import { drawSnlBoard } from './drawSnlBoard';
 
-const MAX_CACHE_ENTRIES = 6;
-const textureCache = new Map<string, SkImage>();
+const MAX_CACHE_BYTES = 32 * 1024 * 1024;
+const SIZE_BUCKET_PX = 32;
+
+interface CacheEntry {
+  image: SkImage;
+  bytes: number;
+  refs: number;
+}
+
+const textureCache = new Map<string, CacheEntry>();
+let totalCacheBytes = 0;
+
+function estimateBytes(pixelSize: number): number {
+  return pixelSize * pixelSize * 4;
+}
 
 function getCachedTexture(key: string): SkImage | undefined {
   const existing = textureCache.get(key);
@@ -21,18 +34,38 @@ function getCachedTexture(key: string): SkImage | undefined {
   // Refresh LRU order
   textureCache.delete(key);
   textureCache.set(key, existing);
-  return existing;
+  return existing.image;
 }
 
-function setCachedTexture(key: string, image: SkImage) {
-  if (textureCache.size >= MAX_CACHE_ENTRIES) {
-    const oldestKey = textureCache.keys().next().value;
-    if (oldestKey !== undefined) {
-      textureCache.get(oldestKey)?.dispose();
-      textureCache.delete(oldestKey);
-    }
+function evictUnreferenced() {
+  if (totalCacheBytes <= MAX_CACHE_BYTES) return;
+  for (const [key, entry] of textureCache) {
+    if (totalCacheBytes <= MAX_CACHE_BYTES) break;
+    // Never dispose a texture that is currently referenced by a mounted board.
+    if (entry.refs > 0) continue;
+    entry.image.dispose();
+    totalCacheBytes -= entry.bytes;
+    textureCache.delete(key);
   }
-  textureCache.set(key, image);
+}
+
+function setCachedTexture(key: string, image: SkImage, pixelSize: number) {
+  const bytes = estimateBytes(pixelSize);
+  textureCache.set(key, { image, bytes, refs: 0 });
+  totalCacheBytes += bytes;
+  evictUnreferenced();
+}
+
+function retainTexture(key: string) {
+  const entry = textureCache.get(key);
+  if (entry) entry.refs += 1;
+}
+
+function releaseTexture(key: string) {
+  const entry = textureCache.get(key);
+  if (!entry) return;
+  entry.refs = Math.max(0, entry.refs - 1);
+  evictUnreferenced();
 }
 
 function rasterizeBoard(
@@ -67,8 +100,8 @@ function rasterizeBoard(
 }
 
 /**
- * Renders the Ludo or Snakes & Ladders vector board once at the device's exact
- * pixel density and caches the resulting Skia image for 120 FPS redraws.
+ * Renders the Ludo or Snakes & Ladders vector board into a bucketed Skia
+ * offscreen texture and keeps mounted textures retained against LRU eviction.
  */
 export function useBoardTexture(
   snl: boolean,
@@ -78,20 +111,24 @@ export function useBoardTexture(
 ): { image: SkImage | null; picture: SkPicture | null } {
   const typeface = useTypeface(SpaceGrotesk_700Bold);
   const pixelRatio = Math.min(Math.max(PixelRatio.get(), 1), 4);
-  const pixelSize = Math.max(0, Math.round(size * pixelRatio));
+  const rawPixelSize = Math.max(0, Math.round(size * pixelRatio));
+  const pixelSize =
+    rawPixelSize > 0 ? Math.ceil(rawPixelSize / SIZE_BUCKET_PX) * SIZE_BUCKET_PX : 0;
   const normalizedAngle = snl ? 0 : ((angle % 360) + 360) % 360;
+  const key =
+    pixelSize > 0 && (!snl || typeface)
+      ? `${snl ? 'snl' : 'ludo'}:${dark ? 1 : 0}:${normalizedAngle}:${pixelSize}`
+      : null;
 
-  return useMemo(() => {
-    if (pixelSize <= 0) return { image: null, picture: null };
-    if (snl && !typeface) return { image: null, picture: null };
+  const result = useMemo(() => {
+    if (!key || pixelSize <= 0) return { image: null, picture: null };
 
-    const key = `${snl ? 'snl' : 'ludo'}:${dark ? 1 : 0}:${normalizedAngle}:${pixelSize}`;
     const cached = getCachedTexture(key);
     if (cached) return { image: cached, picture: null };
 
     const image = rasterizeBoard(snl, dark, normalizedAngle, pixelSize, typeface);
     if (image) {
-      setCachedTexture(key, image);
+      setCachedTexture(key, image, pixelSize);
       return { image, picture: null };
     }
 
@@ -111,5 +148,13 @@ export function useBoardTexture(
       Skia.XYWHRect(0, 0, size, size),
     );
     return { image: null, picture };
-  }, [snl, dark, normalizedAngle, pixelSize, size, typeface]);
+  }, [key, snl, dark, normalizedAngle, pixelSize, size, typeface]);
+
+  useEffect(() => {
+    if (!key || !result.image) return;
+    retainTexture(key);
+    return () => releaseTexture(key);
+  }, [key, result.image]);
+
+  return result;
 }

@@ -7,3 +7,13 @@ android/
 ios/
 expo-env.d.ts
 *.tsbuildinfo
+
+# Local screenshot export
+/screenshots-2026-12-02/
+
+# Local signing credentials and Android release builds
+/credentials.json
+*.jks
+*.keystore
+*.apk
+*.aab

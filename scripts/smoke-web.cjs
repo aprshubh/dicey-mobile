@@ -98,6 +98,22 @@ async function smoke() {
       });
     });
 
+    // Cold-route checks in fresh browser contexts (verifies CanvasKit-independent icons/chrome)
+    for (const [routePath, expectedText] of [
+      ['/settings', 'Settings'],
+      ['/auth', 'Sign in to Play Online'],
+    ]) {
+      const coldCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+      const coldPage = await coldCtx.newPage();
+      const pageErrors = [];
+      coldPage.on('pageerror', (err) => pageErrors.push(err.message));
+      await coldPage.goto(origin + routePath);
+      await coldPage.getByText(expectedText, { exact: true }).waitFor();
+      assert.deepEqual(pageErrors, [], `Unexpected pageerror on cold ${routePath}: ${pageErrors.join('; ')}`);
+      await coldCtx.close();
+    }
+    console.log('Passed cold-route checks for /settings and /auth.');
+
     await page.goto(origin);
     await page.getByText('Pick a game').waitFor();
     const config = { gameType: 'ludo', mode: 'pass-and-play', playerCount: 2, humanColor: 'red', playerNames: ['Test A', 'Test B'] };
@@ -126,6 +142,7 @@ async function smoke() {
     await page.goto(origin + '/room/' + roomId);
     await page.getByText('Waiting room', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Chat', exact: true }).click();
+    await page.getByRole('button', { name: 'Accept chat guidelines', exact: true }).click();
     const field = page.getByRole('textbox', { name: 'Message' });
     await field.fill('Hello');
     await page.getByRole('button', { name: 'Send', exact: true }).click();

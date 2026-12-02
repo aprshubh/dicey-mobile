@@ -13,6 +13,7 @@ interface Preferences {
   musicVolume: number;
   voiceVolume: number;
   gameType: GameType;
+  chatPolicyAccepted: boolean;
 }
 export const usePrefs = create<Preferences>()(
   persist<Preferences>(
@@ -26,6 +27,7 @@ export const usePrefs = create<Preferences>()(
       musicVolume: 0.35,
       voiceVolume: 0.95,
       gameType: 'ludo',
+      chatPolicyAccepted: false,
     }),
     { name: 'dicey.settings', storage: createJSONStorage(() => AsyncStorage) },
   ),

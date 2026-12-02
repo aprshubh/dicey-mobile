@@ -17,7 +17,9 @@ type PendingMessage = {
 };
 
 export function useRoomChat(room: RoomDocument | null, userId: string, blocked: readonly { id: string }[]) {
-  const roomId = room && room.status !== 'finished' && room.game?.phase !== 'finished' ? room.id : null;
+  const roomId = room?.id ?? null;
+  const activeRoomId = room && room.status !== 'finished' && room.game?.phase !== 'finished' ? room.id : null;
+  const readOnly = !!roomId && !activeRoomId;
   const [chatRoomId, setChatRoomId] = useState(roomId);
   const [messages, setMessages] = useState<ChatMessage[]>(() =>
     (roomId && realtimeClient.getCachedChatHistory(roomId)?.messages) || [],
@@ -166,7 +168,7 @@ export function useRoomChat(room: RoomDocument | null, userId: string, blocked: 
 
   const send = (raw: string, fromDraft = false) => {
     const text = normalizeChatText(raw);
-    if (!roomId || !historyLoaded || pending.current || !text || text.length > 200) return false;
+    if (!activeRoomId || !historyLoaded || pending.current || !text || text.length > 200) return false;
     const now = Date.now();
     const retries = unconfirmed.current;
     for (const [value, retry] of retries) {
@@ -174,7 +176,7 @@ export function useRoomChat(room: RoomDocument | null, userId: string, blocked: 
     }
     const retry = retries.get(text);
     const clientMessageId = retry?.clientMessageId ?? randomUUID();
-    if (!realtimeClient.sendChatMessage(roomId, text, clientMessageId)) {
+    if (!realtimeClient.sendChatMessage(activeRoomId, text, clientMessageId)) {
       setError('Chat is connecting. Try again when it’s ready.');
       return false;
     }
@@ -193,6 +195,7 @@ export function useRoomChat(room: RoomDocument | null, userId: string, blocked: 
   return {
     messages: messages.filter((message) => !blocked.some(({ id }) => id === message.senderId)),
     open: open && !!roomId,
+    readOnly,
     unread,
     bubbles: Object.fromEntries(Object.entries(bubbles).filter(([id]) => !blocked.some((player) => player.id === id))),
     error, draft, setDraft,

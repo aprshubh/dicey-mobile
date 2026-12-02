@@ -1,6 +1,7 @@
 import React, { memo, useEffect, useState } from 'react';
 import {
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -299,7 +300,7 @@ export default function HomeView() {
     }
     floatWave.value = withRepeat(
       withTiming(1, {
-        duration: 1400,
+        duration: 1800,
         easing: Easing.inOut(Easing.sin),
       }),
       -1,
@@ -309,7 +310,7 @@ export default function HomeView() {
   }, [reduced, isFocused, floatWave]);
 
   const floatingDieStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: 5 - 12 * floatWave.value }],
+    transform: [{ translateY: 2 - 5 * floatWave.value }],
   }));
 
   const compact = winWidth < 375 || winHeight < 760;
@@ -338,7 +339,15 @@ export default function HomeView() {
     >
       <TopBackdropArt width={winWidth} dark={t.dark} />
 
-      <View style={styles.screenBody}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[
+          styles.screenBody,
+          { paddingBottom: Math.max(insets.bottom, 12) + 168 },
+        ]}
+        showsVerticalScrollIndicator={false}
+        bounces
+      >
         <View style={[styles.container, tight && styles.containerTight, { maxWidth: 440 }]}>
           {/* Header: Brand Logo + Wordmark on left, Settings only on right */}
           <View style={styles.header}>
@@ -604,7 +613,7 @@ export default function HomeView() {
             </View>
           </View>
         </View>
-      </View>
+      </ScrollView>
 
       {mode && <OfflineSetup mode={mode} onClose={() => setMode(null)} />}
     </View>
@@ -615,10 +624,12 @@ const styles = StyleSheet.create({
   safe: {
     flex: 1,
   },
-  screenBody: {
+  scroll: {
     flex: 1,
+  },
+  screenBody: {
+    flexGrow: 1,
     alignItems: 'center',
-    paddingBottom: 92,
   },
   container: {
     width: '100%',

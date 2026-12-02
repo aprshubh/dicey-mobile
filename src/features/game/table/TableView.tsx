@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Image, Modal, Pressable, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
+import { Image, Modal, Pressable, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Canvas, Circle, Path, Skia } from '@shopify/react-native-skia';
 import { useKeepAwake } from 'expo-keep-awake';
@@ -28,6 +28,7 @@ import { forest, forestLime, lime, useTheme } from '../../../shared/ui/theme';
 import { Board, pawnImages } from '../board/Board';
 import { planBoardMotion, type Docks } from '../board/board-motion';
 import { Dice } from './Dice';
+import { GameFooterDock } from './GameFooterDock';
 import { DICE_SETTLE_MS } from '../motion';
 import { PlayerVoiceControls } from '../../rooms/PlayerVoiceControls';
 import type { RoomVoiceControls } from '../../rooms/useRoomVoice';
@@ -38,6 +39,7 @@ type RoomControls = {
   voice: RoomVoiceControls;
   bubbles: Record<string, { id: string; text: string }>;
   openChat: () => void;
+  chatUnread?: number;
 };
 
 function Timer({ expires }: { expires: string }) {
@@ -139,7 +141,7 @@ function Tray({
     <Dice
       value={face.value}
       rollId={face.id}
-      ready={active && ready}
+      ready={false}
       rolling={rolling}
       color={player.color}
       onPress={onRoll}
@@ -371,15 +373,17 @@ export function Table({
   const { width, height, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = height <= 670 || width <= 360;
-  const [topTrayHeight, setTopTrayHeight] = useState(56);
-  const [bottomTrayHeight, setBottomTrayHeight] = useState(56);
-  const [extraHeight, setExtraHeight] = useState(0);
+  // Reserve stable vertical budgets so transient banners, timers, or tray text never resize/recenter the board mid-match.
+  const reservedTrayHeight = compact ? 64 : 74;
+  const reservedFooterHeight = 114;
+  const reservedExtraHeight = extra ? 48 : 0;
   const tableWidth = Math.max(8, Math.min(width - insets.left - insets.right - 16, 560));
   const headerHeight = Math.max(46, 28 * fontScale) + (headerAction && width / fontScale < 285 ? 52 : 0);
-  const tableOverhead = 20 + headerHeight + 8 + topTrayHeight + bottomTrayHeight + 16;
-  // Keep the board playable on very short screens, where the table can scroll.
-  const boardHeight = height - insets.top - insets.bottom - tableOverhead - (extra ? extraHeight + 8 : 0);
-  const frameWidth = Math.min(tableWidth, Math.max(210, boardHeight));
+  const tableOverhead = 16 + headerHeight + 8 + reservedTrayHeight * 2 + 16;
+  // Keep the board playable on very short screens, where the table can scroll above the sticky footer.
+  const boardHeight =
+    height - insets.top - reservedFooterHeight - tableOverhead - reservedExtraHeight;
+  const frameWidth = Math.floor(Math.min(tableWidth, Math.max(210, boardHeight)));
   const frameInset = 3.5;
   const size = Math.max(1, frameWidth - 2 * frameInset);
 
@@ -416,12 +420,10 @@ export function Table({
     });
   }, [snl, size]);
 
-  const measureTopTray = (event: LayoutChangeEvent) => {
-    setTopTrayHeight(event.nativeEvent.layout.height);
+  const measureTopTray = () => {
     measureDocks();
   };
-  const measureBottomTray = (event: LayoutChangeEvent) => {
-    setBottomTrayHeight(event.nativeEvent.layout.height);
+  const measureBottomTray = () => {
     measureDocks();
   };
 
@@ -586,12 +588,41 @@ export function Table({
     );
   };
   const winner = game.players.find((p) => p.id === game.winnerId);
+  const canRoll = !finished && ready && game.phase === 'awaiting_roll';
+  const canMove = !finished && ready && game.phase === 'awaiting_move' && legal.size > 0;
 
   return (
-    <Screen title={gameName(game.gameType)} titlePill headerAction={headerAction} fullWidth onBack={onLeave}>
-      {!finished && <Label size={12} bold accessibilityLiveRegion="polite">{active.name} to play</Label>}
+    <Screen
+      title={gameName(game.gameType)}
+      titlePill
+      headerAction={headerAction}
+      fullWidth
+      onBack={onLeave}
+      footer={
+        <GameFooterDock
+          gameType={game.gameType ?? 'ludo'}
+          activePlayerName={active.name}
+          activePlayerColor={active.color}
+          canRoll={canRoll}
+          canMove={canMove}
+          rolling={waitingForRoll}
+          diceValue={game.diceValue}
+          finished={finished}
+          busy={busy}
+          rematchLabel={rematchLabel}
+          onRoll={rollDice}
+          onRematch={onRematch}
+          onLeave={onLeave}
+          onOpenChat={roomControls?.openChat}
+          chatUnread={roomControls?.chatUnread ?? 0}
+          voiceSupported={!!roomControls?.voice.supported}
+          micEnabled={!!roomControls?.voice.micOn}
+          onToggleMic={roomControls?.voice.toggleMic}
+        />
+      }
+    >
       {extra && (
-        <View onLayout={(event) => setExtraHeight(event.nativeEvent.layout.height)} style={{ width: tableWidth, alignSelf: 'center' }}>
+        <View style={{ width: tableWidth, alignSelf: 'center', minHeight: 20 }}>
           {extra}
         </View>
       )}

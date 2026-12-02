@@ -7,6 +7,7 @@ import { friendsApi } from '../friends/api';
 import { realtimeClient } from '../../shared/network/realtime';
 import { origin } from '../../shared/network/config';
 import { ApiError } from '../../shared/network/transport';
+import { useStatusGate } from '../../shared/app-config/status-gate-store';
 import { trackEvent } from '../../shared/observability/telemetry';
 import { rememberRoom } from './active-room';
 import { SignedIn } from '../account/AuthScreen';
@@ -35,6 +36,7 @@ function Room({ id }: { id: string }) {
     [room, setRoom] = useState<RoomDocument | null>(null),
     [roomUnavailable, setRoomUnavailable] = useState(false),
     [status, setStatus] = useState(realtimeClient.getConnectionStatus()),
+    [roomSubscribed, setRoomSubscribed] = useState(() => realtimeClient.isSubscribedTo(id)),
     [latency, setLatency] = useState<number | null>(null),
     [presence, setPresence] = useState<Record<string, string>>({}),
     [inviting, setInviting] = useState(false),
@@ -47,6 +49,8 @@ function Room({ id }: { id: string }) {
     alive = useRef(true),
     unavailable = useRef(false),
     refreshId = useRef(0),
+    pendingMoveRevision = useRef<number | null>(null),
+    autoMoveAttemptedRevision = useRef<number | null>(null),
     inviteTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>()),
     userId = user!.id;
   const apply = useCallback(
@@ -90,8 +94,12 @@ function Room({ id }: { id: string }) {
     const off = realtimeClient.addListener((e) => {
       if (e.type === 'connection:status' && e.connectionStatus) {
         setStatus(e.connectionStatus);
+        setRoomSubscribed(realtimeClient.isSubscribedTo(id));
         setLatency(e.latencyMs ?? null);
         return;
+      }
+      if (e.type === 'room:subscribed' && e.roomId === id) {
+        setRoomSubscribed(true);
       }
       if (e.room?.id === id) apply(e.room);
       if (e.roomId && e.roomId !== id) return;
@@ -177,18 +185,34 @@ function Room({ id }: { id: string }) {
       }),
     returnToLobby,
   );
-  const action = (fn: () => Promise<RoomDocument>) =>
-    a.run(async () => {
-      try {
-        apply(await fn());
-      } catch (e) {
-        if (e instanceof ApiError && e.statusCode === 409) {
-          await refresh();
-          return;
+  const action = useCallback(
+    (fn: () => Promise<RoomDocument>) =>
+      a.run(async () => {
+        try {
+          apply(await fn());
+        } catch (e) {
+          if (e instanceof ApiError && e.statusCode === 409) {
+            await refresh();
+            return;
+          }
+          throw e;
         }
-        throw e;
-      }
-    });
+      }),
+    [a, apply, refresh],
+  );
+  const submitMove = useCallback(
+    (tokenId: string, revision: number) => {
+      if (pendingMoveRevision.current === revision || a.busy) return;
+      pendingMoveRevision.current = revision;
+      autoMoveAttemptedRevision.current = revision;
+      void action(() => roomsApi.moveToken(id, tokenId, revision)).finally(() => {
+        if (pendingMoveRevision.current === revision) {
+          pendingMoveRevision.current = null;
+        }
+      });
+    },
+    [a.busy, action, id],
+  );
   useEffect(() => {
     const g = room?.game,
       revision = room?.revision;
@@ -196,6 +220,8 @@ function Room({ id }: { id: string }) {
       !g ||
       revision === undefined ||
       a.busy ||
+      pendingMoveRevision.current === revision ||
+      autoMoveAttemptedRevision.current === revision ||
       g.revision !== settledRevision ||
       g.phase !== 'awaiting_move' ||
       !g.diceValue ||
@@ -205,17 +231,10 @@ function Room({ id }: { id: string }) {
     const ids = getLegalTokenIdsForGame(g, userId, g.diceValue);
     if (ids.length !== 1) return;
     const timer = setTimeout(() => {
-      void roomsApi
-        .moveToken(id, ids[0], revision)
-        .then(apply)
-        .catch(async (e) => {
-          if (e instanceof ApiError && e.statusCode === 409) {
-            await refresh().catch(() => undefined);
-          } else if (alive.current) setMessage(e.message);
-        });
+      submitMove(ids[0], revision);
     }, 120);
     return () => clearTimeout(timer);
-  }, [room, id, userId, refresh, apply, setMessage, settledRevision, a.busy]);
+  }, [room, userId, settledRevision, a.busy, submitMove]);
   const overlays =
     chat.open && room ? (
       <RoomChat
@@ -226,6 +245,7 @@ function Room({ id }: { id: string }) {
         connected={chat.connected}
         sending={chat.sending}
         historyLoaded={chat.historyLoaded}
+        readOnly={chat.readOnly}
         draft={chat.draft}
         onDraftChange={chat.setDraft}
         error={chat.error}
@@ -259,8 +279,16 @@ function Room({ id }: { id: string }) {
         {!friends && !loadingFriends && !!inviteAction.message && <Btn title="Retry" onPress={openInvites} />}
       </Sheet>
     ) : null;
-  const connection = `${status}${latency ? ` · ${latency} ms` : ''}`;
-  const reconnectBanner = status !== 'connected' && (
+  const roomReady = status === 'connected' && roomSubscribed;
+  const statusLabel = roomReady
+    ? 'Room connected'
+    : status === 'connected'
+      ? 'Subscribing to room…'
+      : status === 'connecting'
+        ? 'Connecting…'
+        : 'Reconnecting…';
+  const connection = `${statusLabel}${roomReady && latency ? ` · ${latency} ms` : ''}`;
+  const reconnectBanner = !roomReady && (
     <View
       accessibilityRole="alert"
       style={[
@@ -269,7 +297,9 @@ function Room({ id }: { id: string }) {
       ]}
     >
       <Label size={12} bold style={{ flex: 1 }}>
-        {status === 'connecting' ? 'Connecting to room…' : 'Connection lost · Reconnecting…'}
+        {status === 'connecting' || status === 'connected'
+          ? 'Connecting to room…'
+          : 'Connection lost · Reconnecting…'}
       </Label>
       <Btn
         compact
@@ -312,9 +342,18 @@ function Room({ id }: { id: string }) {
           perspective={me?.color}
           mine={game.players[game.currentPlayerIndex].id === userId}
           presence={presence}
-          roomControls={chat.enabled ? { userId, voice, bubbles: chat.bubbles, openChat: chat.openChat } : undefined}
+          roomControls={
+            chat.enabled
+              ? {
+                  userId,
+                  voice,
+                  bubbles: chat.bubbles,
+                  openChat: chat.openChat,
+                  chatUnread: chat.unread,
+                }
+              : undefined
+          }
           busy={a.busy || !!(voted && game.phase === 'finished')}
-          headerAction={chatButton}
           extra={
             <View style={{ gap: 4 }}>
               <Label mono size={11} color={t.soft}>{connection.toUpperCase()}</Label>
@@ -324,7 +363,7 @@ function Room({ id }: { id: string }) {
           }
           notice={a.message}
           onRoll={() => action(() => roomsApi.rollDice(id, room.revision))}
-          onMove={(token) => action(() => roomsApi.moveToken(id, token, room.revision))}
+          onMove={(token) => submitMove(token, room.revision)}
           onBoardSettled={setSettledRevision}
           onLeave={leave}
           onRematch={() => action(() => roomsApi.requestRematch(id))}
@@ -449,6 +488,8 @@ const styles = StyleSheet.create({
 
 export default function RoomRoute() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const onlineBlocked = useStatusGate((state) => state.onlineBlocked);
+  if (onlineBlocked) return null;
   return (
     <SignedIn>
       <Room key={id} id={id} />

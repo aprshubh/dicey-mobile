@@ -8,6 +8,7 @@ import { vault, sessionEvents } from '../shared/network/client';
 import { dismissRoomInvite, receiveRoomInvite, refreshFriends } from '../features/friends/refresh-friends';
 import type { RoomInviteEntry } from '../features/friends/api';
 import { realtimeClient } from '../shared/network/realtime';
+import { useStatusGate } from '../shared/app-config/status-gate-store';
 import { setTelemetryUser } from '../shared/observability/telemetry';
 import { useAccount } from '../features/account/account-store';
 import { Btn, Card, Label } from '../shared/ui/primitives';
@@ -17,6 +18,7 @@ import { useAction } from '../shared/hooks/useAction';
 export function Session() {
   const userId = useAccount((s) => s.user?.id),
     friends = useAccount((s) => s.friends),
+    onlineBlocked = useStatusGate((s) => s.onlineBlocked),
     [invite, setInvite] = useState<RoomInviteEntry | null>(null),
     inset = useSafeAreaInsets(),
     path = usePathname(),
@@ -51,16 +53,20 @@ export function Session() {
     const app = AppState.addEventListener('change', (state) => {
       if (state === 'active') void restore();
     });
+    const statusGate = useStatusGate.subscribe((state, prev) => {
+      if (prev.onlineBlocked && !state.onlineBlocked) void restore();
+    });
     return () => {
       active = false;
       net();
       app.remove();
+      statusGate();
       sessionEvents.delete(expired);
     };
   }, []);
   useEffect(() => {
     setTelemetryUser(userId ? { id: userId } : null);
-    if (!userId) return;
+    if (!userId || onlineBlocked) return;
     const refresh = () => void refreshFriends().catch(() => undefined);
     refresh();
     let connected = false;
@@ -103,7 +109,7 @@ export function Session() {
       off();
       realtimeClient.disconnect();
     };
-  }, [userId]);
+  }, [userId, onlineBlocked]);
   if (!invite || !userId || path.startsWith('/room/') || path.startsWith('/join/')) return null;
   if (friends && !friends.roomInvites.some((item) => item.id === invite.id)) return null;
   return (

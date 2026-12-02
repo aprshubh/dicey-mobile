@@ -4,11 +4,13 @@ import NetInfo from '@react-native-community/netinfo';
 import { router, usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getAppInfo } from '../shared/app-config/app-info';
+import { useStatusGate } from '../shared/app-config/status-gate-store';
 import {
   evaluateAppStatus,
   type AppGateDecision,
   type RemoteAppStatus,
 } from '../shared/app-config/version-gate';
+import { realtimeClient } from '../shared/network/realtime';
 import { captureException } from '../shared/observability/telemetry';
 import { Btn, Card, Label } from '../shared/ui/primitives';
 import { lime, row, useTheme } from '../shared/ui/theme';
@@ -43,7 +45,8 @@ export function AppStatusGate() {
   const inset = useSafeAreaInsets();
   const path = usePathname();
   const [offline, setOffline] = useState(false);
-  const [decision, setDecision] = useState<AppGateDecision>({ kind: 'ok' });
+  const decision = useStatusGate((state) => state.decision);
+  const setDecision = useStatusGate((state) => state.setDecision);
   const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [dismissedSoftVersion, setDismissedSoftVersion] = useState<string | null>(null);
   const lastFetchedAt = useRef(0);
@@ -64,10 +67,15 @@ export function AppStatusGate() {
     const id = ++requestId.current;
     void fetchRemoteDecision().then((next) => {
       if (id !== requestId.current) return;
-      if (next) setDecision(next);
+      if (next) {
+        setDecision(next);
+        if (next.kind === 'maintenance' || next.kind === 'force-update') {
+          realtimeClient.disconnect();
+        }
+      }
       setStatusUnavailable(force && !next);
     });
-  }, []);
+  }, [setDecision]);
 
   useEffect(() => {
     refreshStatus(false);

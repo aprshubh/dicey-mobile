@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { getLegalLinks } from '../src/shared/app-config/legal';
+import { useStatusGate } from '../src/shared/app-config/status-gate-store';
 import {
   compareSemver,
   evaluateAppStatus,
@@ -111,5 +115,58 @@ test('Telemetry captures errors and events with user context, bounded breadcrumb
     setTelemetrySender(null);
     setTelemetryUser(null);
     clearTelemetryBreadcrumbs();
+  }
+});
+
+test('Legal links default to HTTPS dicey.in URLs and reject insecure overrides', () => {
+  const defaults = getLegalLinks({});
+  assert.equal(defaults.privacyUrl, 'https://www.dicey.in/privacy');
+  assert.equal(defaults.termsUrl, 'https://www.dicey.in/terms');
+  assert.equal(defaults.deleteAccountUrl, 'https://www.dicey.in/delete-account');
+  assert.equal(defaults.supportUrl, 'mailto:support@dicey.in');
+
+  const sanitized = getLegalLinks({
+    EXPO_PUBLIC_PRIVACY_URL: 'http://insecure.example/privacy',
+    EXPO_PUBLIC_TERMS_URL: 'https://legal.dicey.in/terms',
+    EXPO_PUBLIC_SUPPORT_URL: 'https://www.dicey.in/support',
+  });
+  assert.equal(sanitized.privacyUrl, 'https://www.dicey.in/privacy');
+  assert.equal(sanitized.termsUrl, 'https://legal.dicey.in/terms');
+  assert.equal(sanitized.supportUrl, 'https://www.dicey.in/support');
+});
+
+test('Play Store Android manifest and EAS production profile meet store baseline', () => {
+  const root = path.resolve(import.meta.dirname, '..');
+  const appJson = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8'));
+  const easJson = JSON.parse(fs.readFileSync(path.join(root, 'eas.json'), 'utf8'));
+
+  assert.equal(appJson.expo.android.package, 'in.dicey.arcade');
+  assert.equal(typeof appJson.expo.android.versionCode, 'number');
+  assert.equal(appJson.expo.android.edgeToEdgeEnabled, true);
+  assert.ok(appJson.expo.android.blockedPermissions.includes('android.permission.CAMERA'));
+  assert.ok(appJson.expo.android.blockedPermissions.includes('com.google.android.gms.permission.AD_ID'));
+
+  assert.equal(easJson.build.production.android.buildType, 'app-bundle');
+  assert.equal(easJson.build.production.autoIncrement, true);
+  assert.ok(easJson.build.production.env.EXPO_PUBLIC_PRIVACY_URL.startsWith('https://'));
+  assert.ok(easJson.build.production.env.EXPO_PUBLIC_TERMS_URL.startsWith('https://'));
+  assert.ok(easJson.build.production.env.EXPO_PUBLIC_DELETE_ACCOUNT_URL.startsWith('https://'));
+});
+
+test('Status gate store blocks online features during maintenance or force-update and clears on ok', () => {
+  try {
+    useStatusGate.getState().setDecision({ kind: 'maintenance', message: 'Scheduled upgrade' });
+    assert.equal(useStatusGate.getState().onlineBlocked, true);
+    assert.equal(useStatusGate.getState().blockReason, 'Scheduled upgrade');
+
+    useStatusGate.getState().setDecision({ kind: 'force-update', minVersion: '2.0.0' });
+    assert.equal(useStatusGate.getState().onlineBlocked, true);
+    assert.match(useStatusGate.getState().blockReason, /2\.0\.0/);
+
+    useStatusGate.getState().setDecision({ kind: 'ok' });
+    assert.equal(useStatusGate.getState().onlineBlocked, false);
+    assert.equal(useStatusGate.getState().blockReason, '');
+  } finally {
+    useStatusGate.getState().setDecision({ kind: 'ok' });
   }
 });

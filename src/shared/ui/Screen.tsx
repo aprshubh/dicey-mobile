@@ -13,12 +13,14 @@ import { router } from 'expo-router';
 import { AppBackdrop } from './AppBackdrop';
 import { Label } from './primitives';
 import { RaisedButton } from './RaisedButton';
+import { VectorIcon } from './skia/VectorIcons';
 import { forest, forestLime, row, useTheme } from './theme';
 
 export function Screen({
   title,
   titlePill = false,
   headerAction,
+  footer,
   children,
   back = true,
   center = false,
@@ -30,6 +32,7 @@ export function Screen({
   title?: string;
   titlePill?: boolean;
   headerAction?: ReactNode;
+  footer?: ReactNode;
   children: ReactNode;
   back?: boolean;
   center?: boolean;
@@ -57,9 +60,7 @@ export function Screen({
         justifyContent: 'center',
       }}
     >
-      <Label bold size={18} color={t.ink}>
-        ←
-      </Label>
+      <VectorIcon name="back" size={18} color={t.ink} />
     </RaisedButton>
   );
   return (
@@ -73,7 +74,7 @@ export function Screen({
         paddingRight: insets.right,
       }}
     >
-      <AppBackdrop showBottomWave={showFooterDice} />
+      <AppBackdrop showBottomWave={showFooterDice && !footer} />
 
       <KeyboardAvoidingView style={styles.viewport} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView
@@ -83,16 +84,16 @@ export function Screen({
           contentContainerStyle={[
             styles.scrollContent,
             center && styles.centeredContent,
-            { paddingBottom: insets.bottom },
+            { paddingBottom: footer ? 6 : insets.bottom },
           ]}
         >
-          <View style={fullWidth ? styles.fullWidthContent : styles.pageContent}>
+          <View style={fullWidth ? [styles.fullWidthContent, footer ? styles.fullWidthWithFooter : null] : styles.pageContent}>
             {title && (
               <View style={{ gap: 6, paddingHorizontal: fullWidth ? 4 : 0 }}>
-                <View style={[row, { gap: 10, flexWrap: 'nowrap' }]}>
-                  {backButton}
-                  {titlePill ? (
-                    <View style={styles.titlePillWrap}>
+                {titlePill ? (
+                  <View style={styles.pillHeaderRow}>
+                    <View style={styles.headerSideLeft}>{backButton}</View>
+                    <View style={styles.titlePillCenter}>
                       <View style={styles.titlePill}>
                         <Label
                           bold
@@ -100,13 +101,19 @@ export function Screen({
                           color="#ffffff"
                           numberOfLines={1}
                           accessibilityRole="header"
-                          style={{ letterSpacing: 0.2 }}
+                          style={{ letterSpacing: 0.2, textAlign: 'center' }}
                         >
                           {title}
                         </Label>
                       </View>
                     </View>
-                  ) : (
+                    <View style={styles.headerSideRight}>
+                      {!stackedHeader && headerAction}
+                    </View>
+                  </View>
+                ) : (
+                  <View style={[row, { gap: 10, flexWrap: 'nowrap' }]}>
+                    {backButton}
                     <Label
                       bold
                       size={fullWidth || headerAction ? 22 : 26}
@@ -115,9 +122,9 @@ export function Screen({
                     >
                       {title}
                     </Label>
-                  )}
-                  {!stackedHeader && headerAction}
-                </View>
+                    {!stackedHeader && headerAction}
+                  </View>
+                )}
                 {stackedHeader && <View style={{ alignSelf: 'flex-end' }}>{headerAction}</View>}
               </View>
             )}
@@ -125,6 +132,7 @@ export function Screen({
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+      {footer}
     </View>
   );
 }
@@ -133,11 +141,29 @@ const styles = StyleSheet.create({
   viewport: { flex: 1 },
   scrollContent: { flexGrow: 1, alignItems: 'center' },
   centeredContent: { justifyContent: 'center' },
-  titlePillWrap: {
+  pillHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 42,
+    width: '100%',
+    gap: 8,
+  },
+  headerSideLeft: {
     flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+  },
+  headerSideRight: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  titlePillCenter: {
+    flexShrink: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    minWidth: 0,
   },
   titlePill: {
     backgroundColor: forest,
@@ -168,5 +194,8 @@ const styles = StyleSheet.create({
     paddingTop: 6,
     paddingBottom: 20,
     gap: 8,
+  },
+  fullWidthWithFooter: {
+    paddingBottom: 6,
   },
 });
