@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable } from 'react-native';
 import {
   Box,
@@ -28,8 +28,11 @@ import {
 } from 'react-native-reanimated';
 
 import type { PlayerColor } from '../../../shared/domain/types';
+import { minTouchSlop } from '../../../shared/ui/tokens';
 import { COLOR_HEX } from '../board/colors';
 import { DICE_ROLL_MS, DICE_SETTLE_MS } from '../motion';
+
+const COMPACT_DICE_SLOP = minTouchSlop(44);
 
 const PERSPECTIVE = 260;
 const RIM = 0.75;
@@ -107,7 +110,7 @@ function axisVec(basis: Basis, axis: number): [number, number, number] {
   return [s * row[0], s * row[1], s * row[2]];
 }
 
-function Face({
+const Face = memo(function Face({
   face,
   basis,
   half,
@@ -166,15 +169,20 @@ function Face({
     return nz > depth / PERSPECTIVE ? 1 : 0;
   });
 
-  const bounds = rrect(rect(-half, -half, half * 2, half * 2), FACE_RADIUS, FACE_RADIUS);
+  const bounds = useMemo(
+    () => rrect(rect(-half, -half, half * 2, half * 2), FACE_RADIUS, FACE_RADIUS),
+    [half],
+  );
+  const gradStart = useMemo(() => vec(-half * 0.8, -half * 1.14), [half]);
+  const gradEnd = useMemo(() => vec(half * 0.8, half * 1.14), [half]);
   const isGold = face.num === 6 && sixHighlight;
 
   return (
     <Group matrix={matrix} opacity={visible}>
       <Box box={bounds}>
         <LinearGradient
-          start={vec(-half * 0.8, -half * 1.14)}
-          end={vec(half * 0.8, half * 1.14)}
+          start={gradStart}
+          end={gradEnd}
           colors={isGold ? ['#fffdf0', '#ffe97d'] : ['#ffffff', '#ede6d8']}
         />
         {isGold ? (
@@ -218,9 +226,9 @@ function Face({
       })}
     </Group>
   );
-}
+});
 
-export function Dice({
+export const Dice = memo(function Dice({
   value,
   rollId,
   ready,
@@ -452,6 +460,7 @@ export function Dice({
       accessibilityLabel={ready ? 'Roll dice' : rolling ? 'Rolling dice' : 'Dice showing ' + value}
       accessibilityRole="button"
       accessibilityState={{ disabled: !ready, busy: rolling }}
+      hitSlop={compact ? COMPACT_DICE_SLOP : undefined}
       disabled={!ready}
       onPress={onPress}
       style={{ width: size, height: size, overflow: 'visible' }}
@@ -497,4 +506,4 @@ export function Dice({
       </Canvas>
     </Pressable>
   );
-}
+});

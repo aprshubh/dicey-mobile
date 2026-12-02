@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
+import { memo, useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import type { BottomSheetScrollViewMethods } from '@gorhom/bottom-sheet';
 import type { ChatMessage } from '../../shared/domain/types';
 import { Sheet } from '../../shared/ui/Sheet';
 import { Btn, Label } from '../../shared/ui/primitives';
 import { Choices, Field } from '../../shared/ui/fields';
+import { EmptyState, StatusBanner } from '../../shared/ui/FeedbackStates';
 import { useAction } from '../../shared/hooks/useAction';
 import { roomsApi, type RoomReportReason } from './api';
 import { noBlockedPlayers, toggleBlockedPlayer, useBlockedPlayers } from './blocked-players';
@@ -13,6 +14,68 @@ import { lime, useTheme } from '../../shared/ui/theme';
 import { normalizeChatText } from './chat-messages';
 
 const quickMessages = ['GG!', 'Nice roll! 🎲', 'Hurry up! ⏳', 'Oops 😅', 'Watch out! 👀', '😂'];
+
+const ChatBubble = memo(function ChatBubble({
+  message,
+  mine,
+  grouped,
+  busy,
+  onReport,
+}: {
+  message: ChatMessage;
+  mine: boolean;
+  grouped: boolean;
+  busy: boolean;
+  onReport: (player: { id: string; name: string }, messageId: string) => void;
+}) {
+  const theme = useTheme();
+  const time = new Date(message.createdAt);
+  const ownBg = theme.dark ? '#233118' : '#eefcc7';
+
+  return (
+    <View
+      style={{
+        alignSelf: mine ? 'flex-end' : 'flex-start',
+        maxWidth: '88%',
+        marginTop: grouped ? -5 : 0,
+        paddingVertical: 5,
+        paddingHorizontal: 10,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: mine ? (theme.dark ? '#4d6b26' : '#9ac022') : theme.divider,
+        backgroundColor: mine ? ownBg : theme.surface,
+        gap: 1,
+      }}
+    >
+      {!mine && !grouped && (
+        <Label bold size={11} color={theme.soft}>
+          {message.senderName}
+        </Label>
+      )}
+      <View style={{ flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 7 }}>
+        <Label size={13.5} style={{ flexShrink: 1, lineHeight: 18 }}>
+          {message.text}
+        </Label>
+        {!Number.isNaN(time.getTime()) && (
+          <Label mono size={9.5} color={theme.soft} style={{ marginLeft: 'auto' }}>
+            {time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+          </Label>
+        )}
+      </View>
+      {!mine && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Report message from ${message.senderName}`}
+          style={{ minHeight: 44, justifyContent: 'center' }}
+          disabled={busy}
+          onPress={() => onReport({ id: message.senderId, name: message.senderName }, message.id)}
+        >
+          <Label size={11} color={theme.soft}>Report</Label>
+        </Pressable>
+      )}
+    </View>
+  );
+});
 
 export function RoomChat({ roomId, players, messages, userId, connected, historyLoaded, sending, readOnly = false, draft, onDraftChange, error, onSend, onClose }: {
   roomId: string;
@@ -36,6 +99,7 @@ export function RoomChat({ roomId, players, messages, userId, connected, history
   const [report, setReport] = useState<{ player: { id: string; name: string }; messageId?: string }>();
   const [reason, setReason] = useState<RoomReportReason>('harassment');
   const moderation = useAction();
+  const { setMessage: setModerationMessage } = moderation;
   const chatPolicyAccepted = usePrefs((state) => state.chatPolicyAccepted);
   const blocked = useBlockedPlayers((state) => state.byAccount[userId] ?? noBlockedPlayers);
   const disabled = readOnly || !chatPolicyAccepted || !connected || !historyLoaded || sending;
@@ -43,6 +107,15 @@ export function RoomChat({ roomId, players, messages, userId, connected, history
   function send(text: string, fromDraft = false) {
     if (!disabled && onSend(text, fromDraft)) nearBottom.current = true;
   }
+
+  const handleReportMessage = useCallback(
+    (player: { id: string; name: string }, messageId: string) => {
+      setModerationMessage('');
+      setReport({ player, messageId });
+      list.current?.scrollTo({ y: 0, animated: true });
+    },
+    [setModerationMessage],
+  );
 
   return (
     <Sheet
@@ -81,9 +154,10 @@ export function RoomChat({ roomId, players, messages, userId, connected, history
         ) : (
           <>
             {(!connected || !!error) && (
-              <Label size={13} accessibilityLiveRegion="polite">
-                {error || 'Connecting to room chat…'}
-              </Label>
+              <StatusBanner
+                tone={error ? 'danger' : 'warning'}
+                message={error || 'Connecting to room chat…'}
+              />
             )}
             <ScrollView
               horizontal
@@ -123,6 +197,7 @@ export function RoomChat({ roomId, players, messages, userId, connected, history
               </View>
               <Btn
                 title={sending ? 'Sending…' : 'Send'}
+                loading={sending}
                 accent={lime}
                 disabled={disabled || !normalizeChatText(draft)}
                 onPress={() => send(draft, true)}
@@ -157,7 +232,7 @@ export function RoomChat({ roomId, players, messages, userId, connected, history
           <Label bold>{report.messageId ? 'Report message from ' : 'Report '}{report.player.name}</Label>
           <Choices compact title="Reason" values={['harassment', 'hate', 'spam', 'other'] as const}
             value={reason} onPick={setReason} format={(value) => ({ harassment: 'Harassment', hate: 'Hate', spam: 'Spam', other: 'Other' })[value]} />
-          <Btn compact title="Send report" disabled={moderation.busy} onPress={() => moderation.run(async () => {
+          <Btn compact title="Send report" loading={moderation.busy} disabled={moderation.busy} onPress={() => moderation.run(async () => {
             await roomsApi.reportPlayer(roomId, report.player.id, reason, report.messageId);
             setReport(undefined);
             moderation.setMessage('Report submitted.');
@@ -168,11 +243,16 @@ export function RoomChat({ roomId, players, messages, userId, connected, history
           }} />
         </View>
       )}
-      {!!moderation.message && <Label accessibilityLiveRegion="polite">{moderation.message}</Label>}
+      {!!moderation.message && <StatusBanner tone="info" message={moderation.message} />}
       {messages.length === 0 && (
-        <Label color={theme.soft} accessibilityLiveRegion="polite">
-          {historyLoaded || readOnly ? 'No messages yet.' : 'Loading messages…'}
-        </Label>
+        <EmptyState
+          title={historyLoaded || readOnly ? 'No messages yet' : 'Loading messages…'}
+          description={
+            historyLoaded || readOnly
+              ? 'Send a quick reaction or type a message below.'
+              : undefined
+          }
+        />
       )}
       {messages.map((message, idx) => {
         const time = new Date(message.createdAt);
@@ -182,47 +262,15 @@ export function RoomChat({ roomId, players, messages, userId, connected, history
           !!prev &&
           prev.senderId === message.senderId &&
           Math.abs(time.getTime() - new Date(prev.createdAt).getTime()) < 120_000;
-        const ownBg = theme.dark ? '#233118' : '#eefcc7';
         return (
-          <View
+          <ChatBubble
             key={message.id}
-            style={{
-              alignSelf: mine ? 'flex-end' : 'flex-start',
-              maxWidth: '88%',
-              marginTop: grouped ? -5 : 0,
-              paddingVertical: 4,
-              paddingHorizontal: 9,
-              borderRadius: 11,
-              borderWidth: 1,
-              borderColor: mine ? (theme.dark ? '#4d6b26' : '#9ac022') : theme.divider,
-              backgroundColor: mine ? ownBg : theme.surface,
-              gap: 1,
-            }}
-          >
-            {!mine && !grouped && (
-              <Label bold size={11} color={theme.soft}>
-                {message.senderName}
-              </Label>
-            )}
-            <View style={{ flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 7 }}>
-              <Label size={13.5} style={{ flexShrink: 1, lineHeight: 18 }}>
-                {message.text}
-              </Label>
-              {!Number.isNaN(time.getTime()) && (
-                <Label mono size={9.5} color={theme.soft} style={{ marginLeft: 'auto' }}>
-                  {time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                </Label>
-              )}
-            </View>
-            {!mine && <Pressable accessibilityRole="button" accessibilityLabel={`Report message from ${message.senderName}`}
-              style={{ minHeight: 44, justifyContent: 'center' }} disabled={moderation.busy} onPress={() => {
-                moderation.setMessage('');
-                setReport({ player: { id: message.senderId, name: message.senderName }, messageId: message.id });
-                list.current?.scrollTo({ y: 0, animated: true });
-              }}>
-              <Label size={11} color={theme.soft}>Report</Label>
-            </Pressable>}
-          </View>
+            message={message}
+            mine={mine}
+            grouped={grouped}
+            busy={moderation.busy}
+            onReport={handleReportMessage}
+          />
         );
       })}
     </Sheet>

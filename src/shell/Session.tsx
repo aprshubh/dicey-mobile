@@ -17,9 +17,11 @@ import { useAction } from '../shared/hooks/useAction';
 
 export function Session() {
   const userId = useAccount((s) => s.user?.id),
-    friends = useAccount((s) => s.friends),
     onlineBlocked = useStatusGate((s) => s.onlineBlocked),
     [invite, setInvite] = useState<RoomInviteEntry | null>(null),
+    inviteStillValid = useAccount(
+      (s) => !invite || !s.friends || s.friends.roomInvites.some((item) => item.id === invite.id),
+    ),
     inset = useSafeAreaInsets(),
     path = usePathname(),
     action = useAction();
@@ -111,7 +113,7 @@ export function Session() {
     };
   }, [userId, onlineBlocked]);
   if (!invite || !userId || path.startsWith('/room/') || path.startsWith('/join/')) return null;
-  if (friends && !friends.roomInvites.some((item) => item.id === invite.id)) return null;
+  if (!inviteStillValid) return null;
   return (
     <View style={{ position: 'absolute', top: inset.top + 5, left: 10, right: 10 }}>
       <Card>

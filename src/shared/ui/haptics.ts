@@ -34,6 +34,14 @@ function cancelPattern(channel: string) {
   activePatterns.delete(channel);
 }
 
+/** Cancels all pending choreographed haptic patterns (e.g., when backgrounding or leaving a table). */
+export function cancelAllHaptics() {
+  for (const timers of activePatterns.values()) {
+    timers.forEach(clearTimeout);
+  }
+  activePatterns.clear();
+}
+
 function runPattern(
   channel: string,
   steps: readonly { delay: number; fn: () => void }[],

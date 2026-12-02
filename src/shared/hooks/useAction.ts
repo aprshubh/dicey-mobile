@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 export function useAction() {
-  const [busy, setBusy] = useState(false),
-    [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
   const lock = useRef(false);
-  const run = async (fn: () => Promise<void>) => {
+
+  const run = useCallback(async (fn: () => Promise<void>) => {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
@@ -17,6 +18,7 @@ export function useAction() {
       lock.current = false;
       setBusy(false);
     }
-  };
-  return { busy, message, setMessage, run };
+  }, []);
+
+  return useMemo(() => ({ busy, message, setMessage, run }), [busy, message, run]);
 }

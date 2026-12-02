@@ -9,6 +9,8 @@ import { gameName } from '../game/game-name';
 import { useAccount } from '../account/account-store';
 import { AvatarCircle, Btn, Label } from '../../shared/ui/primitives';
 import { Field } from '../../shared/ui/fields';
+import { EmptyState, ErrorState, SkeletonListRow, StatusBanner } from '../../shared/ui/FeedbackStates';
+import { hapticSelect } from '../../shared/ui/haptics';
 import { Screen } from '../../shared/ui/Screen';
 import { ink, lime, row, useTheme } from '../../shared/ui/theme';
 import { useAction } from '../../shared/hooks/useAction';
@@ -133,15 +135,20 @@ function Friends() {
           value={query}
           onChangeText={setQuery}
         />
-        {searchQuery.length >= 2 && !activeResult && <Label accessibilityLiveRegion="polite">Searching…</Label>}
+        {searchQuery.length >= 2 && !activeResult && (
+          <View style={{ gap: 8 }}>
+            <SkeletonListRow />
+          </View>
+        )}
         {activeResult?.error && (
-          <>
-            <Label accessibilityLiveRegion="polite">{activeResult.error}</Label>
-            <Btn title="Retry search" onPress={() => research((v) => v + 1)} />
-          </>
+          <ErrorState
+            message={activeResult.error}
+            retryLabel="Retry search"
+            onRetry={() => research((v) => v + 1)}
+          />
         )}
         {activeResult && !activeResult.error && !activeResult.users.length && (
-          <Label accessibilityLiveRegion="polite">No players found.</Label>
+          <StatusBanner tone="info" message="No players found matching that search." />
         )}
         {activeResult?.users.map((u) => (
           <FriendRow key={u.id} name={u.name} detail={u.username ? `@${u.username}` : undefined}>
@@ -180,7 +187,10 @@ function Friends() {
               accessibilityRole="radio"
               accessibilityState={{ checked: selected }}
               aria-checked={selected}
-              onPress={() => setTab(value)}
+              onPress={() => {
+                if (tab !== value) hapticSelect();
+                setTab(value);
+              }}
               style={({ pressed }) => [
                 styles.tab,
                 wrapTabs && styles.wrappedTab,
@@ -192,18 +202,39 @@ function Friends() {
           );
         })}
       </View>
-      {!!a.message && <Label accessibilityLiveRegion="polite">{a.message}</Label>}
+      {!!a.message && <StatusBanner tone="success" message={a.message} />}
       {!!refreshError && (
-        <View style={[row, { justifyContent: 'space-between' }]}>
-          <Label accessibilityLiveRegion="polite">{refreshError}</Label>
-          <Btn title="Refresh friends" disabled={pullRefreshing} onPress={() => void refresh(true)} />
+        <ErrorState
+          message={refreshError}
+          retryLabel="Refresh"
+          busy={pullRefreshing}
+          onRetry={() => void refresh(true)}
+        />
+      )}
+      {!data && !refreshError && (
+        <View style={{ gap: 8 }}>
+          <SkeletonListRow />
+          <SkeletonListRow />
+          <SkeletonListRow />
         </View>
       )}
-      {!data && !refreshError && <Label accessibilityLiveRegion="polite">Loading friends…</Label>}
       {empty && (
-        <Label size={14} color={t.soft}>
-          {tab === 'Friends' ? 'Find a friend by name or username.' : 'Nothing here yet.'}
-        </Label>
+        <EmptyState
+          title={
+            tab === 'Friends'
+              ? 'No friends yet'
+              : tab === 'Incoming'
+                ? 'No incoming requests'
+                : tab === 'Outgoing'
+                  ? 'No outgoing requests'
+                  : 'No room invites'
+          }
+          description={
+            tab === 'Friends'
+              ? 'Search by name or username above to add friends and invite them to a table.'
+              : 'New requests and room invites will show up here.'
+          }
+        />
       )}
       <View>
         {tab === 'Friends' &&

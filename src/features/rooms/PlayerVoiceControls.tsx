@@ -1,12 +1,16 @@
+import { memo } from 'react';
 import { Image, Pressable, View, type ImageSourcePropType } from 'react-native';
 import { ink, useTheme } from '../../shared/ui/theme';
+import { minTouchSlop } from '../../shared/ui/tokens';
 import { COLOR_HEX } from '../game/board/colors';
 import { feedback } from '../settings/audio';
 import type { PlayerColor } from '../../shared/domain/types';
 import type { RoomVoiceControls } from './useRoomVoice';
+import { usePlayerSpeaking } from './voice-speaking-store';
 
 const micIcons = [require('../../../assets/images/mic-off.png'), require('../../../assets/images/mic-on.png')];
 const speakerIcons = [require('../../../assets/images/speaker-off.png'), require('../../../assets/images/speaker-on.png')];
+const CONTROL_HIT_SLOP = minTouchSlop(44);
 
 function Control({ label, source, on, accent, speaking = false, busy = false, toggle }: {
   label: string;
@@ -19,8 +23,8 @@ function Control({ label, source, on, accent, speaking = false, busy = false, to
 }) {
   const theme = useTheme();
   const style = {
-    width: 44, height: 44, borderRadius: 8, borderWidth: speaking ? 2 : 1,
-    borderColor: on ? accent : theme.line,
+    width: 44, height: 44, borderRadius: 10, borderWidth: speaking ? 2 : 1,
+    borderColor: speaking || on ? accent : theme.line,
     backgroundColor: on ? accent : theme.muted,
     alignItems: 'center', justifyContent: 'center',
   } as const;
@@ -31,20 +35,22 @@ function Control({ label, source, on, accent, speaking = false, busy = false, to
       accessibilityRole="togglebutton"
       accessibilityLabel={label}
       accessibilityState={{ checked: on, disabled: busy, busy }}
+      hitSlop={CONTROL_HIT_SLOP}
       disabled={busy}
       onPress={() => { feedback('click'); toggle(); }}
-      style={style}
+      style={({ pressed }) => [style, pressed && { opacity: 0.78 }]}
     >
       {icon}
     </Pressable>
   );
 }
 
-export function PlayerVoiceControls({ player, userId, voice }: {
+export const PlayerVoiceControls = memo(function PlayerVoiceControls({ player, userId, voice }: {
   player: { id: string; name: string; color: PlayerColor; isBot?: boolean };
   userId: string;
   voice: RoomVoiceControls;
 }) {
+  const speaking = usePlayerSpeaking(player.id);
   if (!voice.supported || player.isBot || voice.isBlocked(player.id)) return null;
   const own = player.id === userId;
   const mic = own ? voice.micOn : !!voice.remoteMic[player.id];
@@ -58,7 +64,7 @@ export function PlayerVoiceControls({ player, userId, voice }: {
         source={micIcons[Number(mic)]}
         accent={accent}
         on={mic}
-        speaking={!!voice.speaking[player.id]}
+        speaking={speaking}
         busy={own && voice.micBusy}
         toggle={own ? voice.toggleMic : undefined}
       />
@@ -71,4 +77,4 @@ export function PlayerVoiceControls({ player, userId, voice }: {
       />
     </View>
   );
-}
+});

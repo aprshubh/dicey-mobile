@@ -11,7 +11,6 @@ import Slider from '@react-native-community/slider';
 import type { GameType, PlayerColor } from '../../../shared/domain/types';
 import {
   hapticMicroTick,
-  hapticPrimary,
   hapticSelect,
   hapticToggle,
 } from '../../../shared/ui/haptics';
@@ -139,7 +138,195 @@ const FooterActionButton = memo(function FooterActionButton({
   );
 });
 
-export function GameFooterDock({
+/**
+ * Isolated settings sheet so GameFooterDock does not subscribe to theme/volume/sfx/music prefs while closed.
+ */
+const TableSettingsSheet = memo(function TableSettingsSheet({
+  onClose,
+  onLeave,
+}: {
+  onClose: () => void;
+  onLeave: () => void;
+}) {
+  const t = useTheme();
+  const themePref = usePrefs((s) => s.theme);
+  const sound = usePrefs((s) => s.sound);
+  const sfx = usePrefs((s) => s.sfx);
+  const music = usePrefs((s) => s.music);
+  const haptics = usePrefs((s) => s.haptics);
+  const sfxVolume = usePrefs((s) => s.sfxVolume);
+  const musicVolume = usePrefs((s) => s.musicVolume);
+  const voiceVolume = usePrefs((s) => s.voiceVolume);
+  const [draftVolumes, setDraftVolumes] = useState<
+    Partial<Record<keyof typeof SLIDER_LABELS, number>>
+  >({});
+
+  const toggleValues = { sound, sfx, music, haptics };
+  const volumeValues = { sfxVolume, musicVolume, voiceVolume };
+
+  return (
+    <Sheet
+      compact
+      title="Table settings"
+      onClose={onClose}
+      footer={
+        <Btn
+          danger
+          title="Leave match"
+          onPress={() => {
+            onClose();
+            onLeave();
+          }}
+        />
+      }
+    >
+      <View
+        style={[
+          styles.sheetCard,
+          { backgroundColor: t.surface, borderColor: t.line },
+        ]}
+      >
+        <Label bold size={15}>
+          Appearance
+        </Label>
+        <Choices
+          compact
+          title="Theme"
+          values={['System', 'Light', 'Dark'] as const}
+          value={themePref}
+          onPick={(theme) => usePrefs.setState({ theme })}
+        />
+      </View>
+
+      <View
+        style={[
+          styles.sheetCard,
+          { backgroundColor: t.surface, borderColor: t.line },
+        ]}
+      >
+        <Label bold size={15}>
+          Sound & Haptics
+        </Label>
+        {(['sound', 'sfx', 'music', 'haptics'] as const).map((k, idx) => (
+          <View
+            key={k}
+            style={[
+              row,
+              {
+                flexWrap: 'nowrap',
+                paddingTop: idx === 0 ? 2 : 8,
+                borderTopWidth: idx === 0 ? 0 : 1,
+                borderTopColor: t.divider,
+              },
+            ]}
+          >
+            <Label size={14.5} style={{ flex: 1 }}>
+              {TOGGLE_LABELS[k]}
+            </Label>
+            <Switch
+              accessibilityLabel={TOGGLE_LABELS[k]}
+              value={toggleValues[k]}
+              trackColor={{ false: t.divider, true: limeBorder }}
+              thumbColor={toggleValues[k] ? forestMid : t.surface}
+              onValueChange={(v) => {
+                usePrefs.setState({ [k]: v });
+                hapticToggle(v);
+              }}
+            />
+          </View>
+        ))}
+      </View>
+
+      <View
+        style={[
+          styles.sheetCard,
+          { backgroundColor: t.surface, borderColor: t.line },
+        ]}
+      >
+        <Label bold size={15}>
+          Volume Mixer
+        </Label>
+        {(['sfxVolume', 'musicVolume', 'voiceVolume'] as const).map((k) => {
+          const displayed = draftVolumes[k] ?? volumeValues[k];
+          return (
+            <View key={k} style={{ gap: 2 }}>
+              <View style={[row, { justifyContent: 'space-between' }]}>
+                <Label bold size={13} color={t.soft}>
+                  {SLIDER_LABELS[k]}
+                </Label>
+                <PillBadge text={`${Math.round(displayed * 100)}%`} />
+              </View>
+              <Slider
+                accessibilityLabel={SLIDER_LABELS[k]}
+                minimumValue={0}
+                maximumValue={1}
+                step={0.05}
+                value={displayed}
+                onValueChange={(v) => {
+                  setDraftVolumes((prev) => {
+                    if (prev[k] === v) return prev;
+                    hapticMicroTick();
+                    return { ...prev, [k]: v };
+                  });
+                }}
+                onSlidingComplete={(v) => {
+                  usePrefs.setState({ [k]: v });
+                  setDraftVolumes((prev) => {
+                    const next = { ...prev };
+                    delete next[k];
+                    return next;
+                  });
+                }}
+                minimumTrackTintColor={forestMid}
+                maximumTrackTintColor={t.divider}
+                thumbTintColor={limeBorder}
+              />
+            </View>
+          );
+        })}
+      </View>
+    </Sheet>
+  );
+});
+
+const QuickRulesSheet = memo(function QuickRulesSheet({
+  gameType,
+  onClose,
+}: {
+  gameType: GameType;
+  onClose: () => void;
+}) {
+  const t = useTheme();
+  return (
+    <Sheet compact title={`${gameName(gameType)} rules`} onClose={onClose}>
+      {QUICK_RULES[gameType].map((rule, idx) => (
+        <View
+          key={rule.title}
+          style={[
+            styles.sheetCard,
+            { backgroundColor: t.surface, borderColor: t.line },
+          ]}
+        >
+          <View style={styles.ruleHeader}>
+            <View style={[styles.ruleNum, { backgroundColor: t.softGreen }]}>
+              <Text style={[styles.ruleNumText, { color: t.softGreenInk }]}>
+                {idx + 1}
+              </Text>
+            </View>
+            <Label bold size={15} style={{ flex: 1 }}>
+              {rule.title}
+            </Label>
+          </View>
+          <Label size={13.5} color={t.soft}>
+            {rule.body}
+          </Label>
+        </View>
+      ))}
+    </Sheet>
+  );
+});
+
+export const GameFooterDock = memo(function GameFooterDock({
   gameType,
   activePlayerName,
   activePlayerColor,
@@ -181,7 +368,8 @@ export function GameFooterDock({
   onLayout?: (e: LayoutChangeEvent) => void;
 }) {
   const t = useTheme();
-  const prefs = usePrefs();
+  const soundEnabled = usePrefs((s) => s.sound);
+  const hapticsEnabled = usePrefs((s) => s.haptics);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
 
@@ -221,12 +409,12 @@ export function GameFooterDock({
 
   actions.push({
     key: 'sound',
-    label: prefs.sound ? 'Sound' : 'Muted',
-    icon: prefs.sound ? 'volume' : 'volumeOff',
-    active: prefs.sound,
-    accessibilityLabel: prefs.sound ? 'Mute sound' : 'Unmute sound',
+    label: soundEnabled ? 'Sound' : 'Muted',
+    icon: soundEnabled ? 'volume' : 'volumeOff',
+    active: soundEnabled,
+    accessibilityLabel: soundEnabled ? 'Mute sound' : 'Unmute sound',
     onPress: () => {
-      const next = !prefs.sound;
+      const next = !soundEnabled;
       usePrefs.setState({ sound: next });
       hapticToggle(next);
     },
@@ -237,10 +425,10 @@ export function GameFooterDock({
       key: 'haptics',
       label: 'Haptics',
       icon: 'haptics',
-      active: prefs.haptics,
-      accessibilityLabel: prefs.haptics ? 'Disable haptics' : 'Enable haptics',
+      active: hapticsEnabled,
+      accessibilityLabel: hapticsEnabled ? 'Disable haptics' : 'Enable haptics',
       onPress: () => {
-        const next = !prefs.haptics;
+        const next = !hapticsEnabled;
         usePrefs.setState({ haptics: next });
         hapticToggle(next);
       },
@@ -279,12 +467,10 @@ export function GameFooterDock({
             edge={t.dark ? '#d2ff62' : limeBorder}
             radius={14}
             depth={2}
+            haptic="primary"
             disabled={busy}
             accessibilityLabel={rematchLabel}
-            onPress={() => {
-              hapticPrimary();
-              onRematch();
-            }}
+            onPress={onRematch}
             faceStyle={styles.primaryBarFace}
           >
             <View style={styles.primaryBarRow}>
@@ -298,11 +484,9 @@ export function GameFooterDock({
             edge={t.dark ? '#d2ff62' : limeBorder}
             radius={14}
             depth={2}
+            haptic="primary"
             accessibilityLabel="Roll Dice"
-            onPress={() => {
-              hapticPrimary();
-              onRoll();
-            }}
+            onPress={onRoll}
             faceStyle={styles.primaryBarFace}
           >
             <View style={styles.primaryBarRow}>
@@ -354,153 +538,22 @@ export function GameFooterDock({
         </View>
       </StickyFooterShell>
 
-      {/* In-Game Quick Settings Sheet */}
       {settingsOpen && (
-        <Sheet
-          compact
-          title="Table settings"
+        <TableSettingsSheet
           onClose={() => setSettingsOpen(false)}
-          footer={
-            <Btn
-              title="Leave match"
-              onPress={() => {
-                setSettingsOpen(false);
-                onLeave();
-              }}
-            />
-          }
-        >
-          <View
-            style={[
-              styles.sheetCard,
-              { backgroundColor: t.surface, borderColor: t.line },
-            ]}
-          >
-            <Label bold size={15}>
-              Appearance
-            </Label>
-            <Choices
-              compact
-              title="Theme"
-              values={['System', 'Light', 'Dark'] as const}
-              value={prefs.theme}
-              onPick={(theme) => usePrefs.setState({ theme })}
-            />
-          </View>
-
-          <View
-            style={[
-              styles.sheetCard,
-              { backgroundColor: t.surface, borderColor: t.line },
-            ]}
-          >
-            <Label bold size={15}>
-              Sound & Haptics
-            </Label>
-            {(['sound', 'sfx', 'music', 'haptics'] as const).map((k, idx) => (
-              <View
-                key={k}
-                style={[
-                  row,
-                  {
-                    flexWrap: 'nowrap',
-                    paddingTop: idx === 0 ? 2 : 8,
-                    borderTopWidth: idx === 0 ? 0 : 1,
-                    borderTopColor: t.divider,
-                  },
-                ]}
-              >
-                <Label size={14.5} style={{ flex: 1 }}>
-                  {TOGGLE_LABELS[k]}
-                </Label>
-                <Switch
-                  accessibilityLabel={TOGGLE_LABELS[k]}
-                  value={prefs[k]}
-                  trackColor={{ false: t.divider, true: limeBorder }}
-                  thumbColor={prefs[k] ? forestMid : t.surface}
-                  onValueChange={(v) => {
-                    usePrefs.setState({ [k]: v });
-                    hapticToggle(v);
-                  }}
-                />
-              </View>
-            ))}
-          </View>
-
-          <View
-            style={[
-              styles.sheetCard,
-              { backgroundColor: t.surface, borderColor: t.line },
-            ]}
-          >
-            <Label bold size={15}>
-              Volume Mixer
-            </Label>
-            {(['sfxVolume', 'musicVolume', 'voiceVolume'] as const).map((k) => (
-              <View key={k} style={{ gap: 2 }}>
-                <View style={[row, { justifyContent: 'space-between' }]}>
-                  <Label bold size={13} color={t.soft}>
-                    {SLIDER_LABELS[k]}
-                  </Label>
-                  <PillBadge text={`${Math.round(prefs[k] * 100)}%`} />
-                </View>
-                <Slider
-                  accessibilityLabel={SLIDER_LABELS[k]}
-                  minimumValue={0}
-                  maximumValue={1}
-                  step={0.05}
-                  value={prefs[k]}
-                  onValueChange={(v) => {
-                    if (v !== prefs[k]) {
-                      usePrefs.setState({ [k]: v });
-                      hapticMicroTick();
-                    }
-                  }}
-                  minimumTrackTintColor={forestMid}
-                  maximumTrackTintColor={t.divider}
-                  thumbTintColor={limeBorder}
-                />
-              </View>
-            ))}
-          </View>
-        </Sheet>
+          onLeave={onLeave}
+        />
       )}
 
-      {/* In-Game Quick Rules Sheet */}
       {rulesOpen && (
-        <Sheet
-          compact
-          title={`${gameName(gameType)} rules`}
+        <QuickRulesSheet
+          gameType={gameType}
           onClose={() => setRulesOpen(false)}
-        >
-          {QUICK_RULES[gameType].map((rule, idx) => (
-            <View
-              key={rule.title}
-              style={[
-                styles.sheetCard,
-                { backgroundColor: t.surface, borderColor: t.line },
-              ]}
-            >
-              <View style={styles.ruleHeader}>
-                <View style={[styles.ruleNum, { backgroundColor: t.softGreen }]}>
-                  <Text style={[styles.ruleNumText, { color: t.softGreenInk }]}>
-                    {idx + 1}
-                  </Text>
-                </View>
-                <Label bold size={15} style={{ flex: 1 }}>
-                  {rule.title}
-                </Label>
-              </View>
-              <Label size={13.5} color={t.soft}>
-                {rule.body}
-              </Label>
-            </View>
-          ))}
-        </Sheet>
+        />
       )}
     </>
   );
-}
+});
 
 const styles = StyleSheet.create({
   shellOverride: {

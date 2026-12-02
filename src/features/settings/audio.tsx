@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import { createAudioPlayer, setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import {
+  cancelAllHaptics,
   hapticCapture,
   hapticCaptureLand,
   hapticChat,
@@ -147,7 +148,11 @@ export function AudioSession() {
       else bg.pause();
     };
     apply(AppState.currentState === 'active');
-    const sub = AppState.addEventListener('change', (s) => apply(s === 'active'));
+    const sub = AppState.addEventListener('change', (s) => {
+      const active = s === 'active';
+      if (!active) cancelAllHaptics();
+      apply(active);
+    });
     return () => sub.remove();
   }, [bg, sound, music]);
   return null;

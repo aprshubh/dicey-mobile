@@ -10,7 +10,6 @@ import {
 import { router } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import Animated, {
-  Easing,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -23,13 +22,14 @@ import { useMatch } from '../features/offline/match-store';
 import { OfflineSetup } from '../features/offline/OfflineSetup';
 import { usePrefs } from '../features/settings/preferences';
 import type { OfflineMode } from '../shared/domain/types';
-import { hapticPrimary, hapticSelect, hapticTap } from '../shared/ui/haptics';
+import { hapticSelect } from '../shared/ui/haptics';
 import { Btn, Label } from '../shared/ui/primitives';
 import { RaisedButton } from '../shared/ui/RaisedButton';
 import { Sheet } from '../shared/ui/Sheet';
 import { StickyFooterShell } from '../shared/ui/StickyFooterShell';
 import { VectorIcon, type VectorIconName } from '../shared/ui/skia/VectorIcons';
 import { forest, forestMid, ink, lime, limeBorder, useTheme } from '../shared/ui/theme';
+import { MOTION } from '../shared/ui/tokens';
 
 type TabName = 'index' | 'friends' | 'rules' | 'profile';
 
@@ -42,8 +42,8 @@ const TABS: { name: TabName; label: string; icon: VectorIconName }[] = [
 
 const TAB_GAP = 4;
 const PILL_TIMING = {
-  duration: 165,
-  easing: Easing.out(Easing.cubic),
+  duration: MOTION.duration.toggle,
+  easing: MOTION.easing.out,
 };
 
 const DockTabButton = memo(function DockTabButton({
@@ -180,9 +180,10 @@ export default function BottomDockView({
                 edge={t.dark ? '#d2ff62' : limeBorder}
                 radius={16}
                 depth={2}
+                haptic="primary"
+                debounceMs={250}
                 accessibilityLabel={`Play ${gameName(game)}`}
                 onPress={() => {
-                  hapticPrimary();
                   setPlaySheetOpen(true);
                 }}
                 faceStyle={styles.playBtnFace}
@@ -279,7 +280,6 @@ export default function BottomDockView({
                 title="Resume"
                 onPress={() => {
                   setPlaySheetOpen(false);
-                  hapticTap();
                   router.push('/game/offline');
                 }}
               />

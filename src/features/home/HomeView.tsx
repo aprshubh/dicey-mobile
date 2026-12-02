@@ -1,6 +1,5 @@
 import React, { memo, useEffect, useState } from 'react';
 import {
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -25,8 +24,10 @@ import { usePrefs } from '../settings/preferences';
 import { OfflineSetup } from '../offline/OfflineSetup';
 import { gameName } from '../game/game-name';
 import type { GameType, OfflineMode } from '../../shared/domain/types';
+import { AnimatedPressable } from '../../shared/ui/AnimatedPressable';
 import { hapticPrimary, hapticSelect, hapticTap } from '../../shared/ui/haptics';
 import { useTheme } from '../../shared/ui/theme';
+import { minTouchSlop, MOTION } from '../../shared/ui/tokens';
 import {
   BrandBadgeArt,
   BrandSparklesArt,
@@ -42,6 +43,8 @@ import {
   TopBackdropArt,
   VsComputerArt,
 } from './HomeArtwork';
+
+const SETTINGS_HIT_SLOP = minTouchSlop(40);
 
 const GamePickerCard = memo(function GamePickerCard({
   choice,
@@ -66,9 +69,10 @@ const GamePickerCard = memo(function GamePickerCard({
         ? 1
         : 0
       : withTiming(selected ? 1 : 0, {
-          duration: 220,
-          easing: Easing.out(Easing.cubic),
+          duration: MOTION.duration.crossfade,
+          easing: MOTION.easing.out,
         });
+    return () => cancelAnimation(activeProgress);
   }, [selected, reduced, activeProgress]);
 
   const activeBgStyle = useAnimatedStyle(() => ({
@@ -91,20 +95,19 @@ const GamePickerCard = memo(function GamePickerCard({
   };
 
   return (
-    <Pressable
+    <AnimatedPressable
       onPress={onPress}
       onLayout={onLayout}
       accessibilityRole="radio"
       accessibilityLabel={gameName(choice)}
       accessibilityState={{ checked: selected }}
-      style={({ pressed }) => [
+      style={[
         styles.gameCard,
         {
           backgroundColor: dark ? '#1d221e' : '#ffffff',
           borderColor: selected ? '#8ee024' : dark ? '#2f3a31' : '#e4e5dc',
         },
         selected ? styles.gameCardSelectedShadow : styles.gameCardIdleShadow,
-        pressed && styles.pressedScale,
       ]}
     >
       {/* Always mounted to prevent Canvas mount flicker; crossfades smoothly */}
@@ -151,7 +154,7 @@ const GamePickerCard = memo(function GamePickerCard({
         size={14}
         color={selected ? 'rgba(255,255,255,0.85)' : dark ? '#9aa69c' : '#586259'}
       />
-    </Pressable>
+    </AnimatedPressable>
   );
 });
 
@@ -185,16 +188,15 @@ const OfflineCard = memo(function OfflineCard({
   };
 
   return (
-    <Pressable
+    <AnimatedPressable
       onPress={onPress}
       onLayout={onLayout}
       accessibilityRole="button"
       accessibilityLabel={title}
-      style={({ pressed }) => [
+      style={[
         styles.offlineCard,
         { height: cardHeight },
         isBot ? styles.offlineCardBotShadow : styles.offlineCardLocalShadow,
-        pressed && styles.pressedScale,
       ]}
     >
       {isBot ? (
@@ -244,7 +246,7 @@ const OfflineCard = memo(function OfflineCard({
           />
         </View>
       </View>
-    </Pressable>
+    </AnimatedPressable>
   );
 });
 
@@ -319,11 +321,11 @@ export default function HomeView() {
   const heroArtW = compact ? 154 : 176;
   const heroArtH = compact ? 126 : 142;
 
-  const bgColor = t.dark ? '#121613' : '#faf7ef';
-  const inkColor = t.dark ? '#f4f6f2' : '#141916';
-  const softColor = t.dark ? '#a5b0a6' : '#555e57';
-  const pillBg = t.dark ? '#1c221d' : '#ffffff';
-  const pillBorder = t.dark ? '#2d372f' : '#e6e5dc';
+  const bgColor = t.bg;
+  const inkColor = t.ink;
+  const softColor = t.soft;
+  const pillBg = t.surface;
+  const pillBorder = t.line;
 
   return (
     <View
@@ -363,21 +365,22 @@ export default function HomeView() {
               </View>
             </View>
 
-            <Pressable
+            <AnimatedPressable
               onPress={() => {
                 hapticTap();
                 router.push('/settings');
               }}
+              hitSlop={SETTINGS_HIT_SLOP}
+              pressScale={0.94}
               accessibilityRole="button"
               accessibilityLabel="Settings"
-              style={({ pressed }) => [
+              style={[
                 styles.circleBtn,
                 { backgroundColor: pillBg, borderColor: pillBorder },
-                pressed && styles.pressedScale,
               ]}
             >
               <HomeIcon name="settings" size={20} color={inkColor} />
-            </Pressable>
+            </AnimatedPressable>
           </View>
 
           {/* Hero Section with smooth Ludo <-> Snakes & Ladders 3D board transition */}
@@ -482,24 +485,23 @@ export default function HomeView() {
 
           {/* Compact Resume Offline Match pill if a match is saved */}
           {savedGame && (
-            <Pressable
+            <AnimatedPressable
               onPress={() => {
                 hapticTap();
                 router.push('/game/offline');
               }}
               accessibilityRole="button"
               accessibilityLabel={`Resume offline match, ${gameName(savedGame)}`}
-              style={({ pressed }) => [
+              style={[
                 styles.resumePill,
                 { backgroundColor: pillBg, borderColor: pillBorder },
-                pressed && styles.pressedScale,
               ]}
             >
               <Text style={[styles.resumeTitle, { color: inkColor }]}>
                 Resume {gameName(savedGame)}
               </Text>
               <HomeIcon name="chevron" size={14} color={inkColor} />
-            </Pressable>
+            </AnimatedPressable>
           )}
 
           {/* Play Online Banner Card (crown removed, die floats smoothly up & down in loop) */}
@@ -542,37 +544,33 @@ export default function HomeView() {
                 Create a room or join with a code
               </Text>
               <View style={styles.onlineActions}>
-                <Pressable
+                <AnimatedPressable
                   onPress={() => {
                     hapticPrimary();
                     router.push('/lobby?action=create');
                   }}
+                  pressScale={0.96}
                   accessibilityRole="button"
                   accessibilityLabel="Create Room"
-                  style={({ pressed }) => [
-                    styles.createRoomBtn,
-                    pressed && styles.pressedScale,
-                  ]}
+                  style={styles.createRoomBtn}
                 >
                   <HomeIcon name="plus" size={14} color="#121a09" />
                   <Text style={styles.createRoomText}>Create Room</Text>
-                </Pressable>
+                </AnimatedPressable>
 
-                <Pressable
+                <AnimatedPressable
                   onPress={() => {
                     hapticPrimary();
                     router.push('/lobby?action=join');
                   }}
+                  pressScale={0.96}
                   accessibilityRole="button"
                   accessibilityLabel="Join Room"
-                  style={({ pressed }) => [
-                    styles.joinRoomBtn,
-                    pressed && styles.pressedScale,
-                  ]}
+                  style={styles.joinRoomBtn}
                 >
                   <HomeIcon name="qr" size={14} color="#ffffff" />
                   <Text style={styles.joinRoomText}>Join Room</Text>
-                </Pressable>
+                </AnimatedPressable>
               </View>
             </View>
           </View>

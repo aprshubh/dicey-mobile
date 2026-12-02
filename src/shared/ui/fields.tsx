@@ -1,33 +1,44 @@
-import { useState } from 'react';
+import { forwardRef, useState } from 'react';
 import { Platform, TextInput, View, type TextInputProps } from 'react-native';
 import { BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import { Btn, Label } from './primitives';
 import { limeBorder, row, useTheme } from './theme';
 
-export function Field({
-  title,
-  hideTitle,
-  inSheet,
-  onFocus,
-  onBlur,
-  ...props
-}: TextInputProps & {
+export type FieldHandle = { focus: () => void };
+
+export type FieldProps = TextInputProps & {
   title: string;
   hideTitle?: boolean;
   inSheet?: boolean;
-}) {
+  error?: string;
+};
+
+export const Field = forwardRef<FieldHandle, FieldProps>(function Field(
+  {
+    title,
+    hideTitle,
+    inSheet,
+    error,
+    onFocus,
+    onBlur,
+    ...props
+  },
+  ref,
+) {
   const t = useTheme();
   const [focused, setFocused] = useState(false);
   // The sheet input uses native keyboard focus APIs that React Native Web lacks.
   const Input = inSheet && Platform.OS !== 'web' ? BottomSheetTextInput : TextInput;
+  const borderColor = error ? t.danger : focused ? limeBorder : t.line;
   return (
     <View style={{ gap: 5 }}>
       {!hideTitle && (
-        <Label bold size={12.5} color={t.soft}>
+        <Label bold size={12.5} color={error ? t.danger : t.soft}>
           {title}
         </Label>
       )}
       <Input
+        ref={ref as never}
         accessibilityLabel={title}
         autoCapitalize="none"
         placeholderTextColor={t.soft}
@@ -44,8 +55,8 @@ export function Field({
           {
             color: t.ink,
             backgroundColor: t.surface,
-            borderColor: focused ? limeBorder : t.line,
-            borderWidth: focused ? 2 : 1.3,
+            borderColor,
+            borderWidth: focused || error ? 2 : 1.3,
             borderRadius: 14,
             minHeight: 46,
             paddingHorizontal: 14,
@@ -55,9 +66,14 @@ export function Field({
           props.style,
         ]}
       />
+      {!!error && (
+        <Label size={12} color={t.danger} accessibilityRole="alert">
+          {error}
+        </Label>
+      )}
     </View>
   );
-}
+});
 
 export function Choices<T extends string | number>({
   title,

@@ -9,6 +9,7 @@ import { getAppInfo } from '../../shared/app-config/app-info';
 import { getLegalLinks } from '../../shared/app-config/legal';
 import { Btn, Card, Label, PillBadge } from '../../shared/ui/primitives';
 import { Choices } from '../../shared/ui/fields';
+import { StatusBanner } from '../../shared/ui/FeedbackStates';
 import { Screen } from '../../shared/ui/Screen';
 import { forestMid, limeBorder, row, useTheme } from '../../shared/ui/theme';
 import { hapticToggle } from '../../shared/ui/haptics';
@@ -183,9 +184,7 @@ export default function Settings() {
         Dicey is a free board game. No real-money wagering.
       </Label>
       {!!a.message && (
-        <Label size={14} accessibilityLiveRegion="polite" style={{ textAlign: 'center' }}>
-          {a.message}
-        </Label>
+        <StatusBanner tone="success" message={a.message} />
       )}
     </Screen>
   );

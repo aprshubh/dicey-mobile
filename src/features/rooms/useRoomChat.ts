@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatMessage, RoomDocument } from '../../shared/domain/types';
 import { realtimeClient } from '../../shared/network/realtime';
 import { randomUUID } from 'expo-crypto';
@@ -151,7 +151,7 @@ export function useRoomChat(room: RoomDocument | null, userId: string, blocked: 
     };
   }, [roomId, userId]);
 
-  const openChat = () => {
+  const openChat = useCallback(() => {
     if (!roomId) return;
     isOpen.current = true;
     for (const timer of bubbleTimers.current.values()) clearTimeout(timer);
@@ -159,14 +159,14 @@ export function useRoomChat(room: RoomDocument | null, userId: string, blocked: 
     setBubbles({});
     setUnread(0);
     setOpen(true);
-  };
+  }, [roomId]);
 
-  const closeChat = () => {
+  const closeChat = useCallback(() => {
     isOpen.current = false;
     setOpen(false);
-  };
+  }, []);
 
-  const send = (raw: string, fromDraft = false) => {
+  const send = useCallback((raw: string, fromDraft = false) => {
     const text = normalizeChatText(raw);
     if (!activeRoomId || !historyLoaded || pending.current || !text || text.length > 200) return false;
     const now = Date.now();
@@ -190,15 +190,53 @@ export function useRoomChat(room: RoomDocument | null, userId: string, blocked: 
     setSending(true);
     setError('');
     return true;
-  };
+  }, [activeRoomId, historyLoaded]);
 
-  return {
-    messages: messages.filter((message) => !blocked.some(({ id }) => id === message.senderId)),
-    open: open && !!roomId,
-    readOnly,
-    unread,
-    bubbles: Object.fromEntries(Object.entries(bubbles).filter(([id]) => !blocked.some((player) => player.id === id))),
-    error, draft, setDraft,
-    sending, connected, historyLoaded, openChat, closeChat, send, enabled: !!roomId,
-  };
+  const visibleMessages = useMemo(
+    () => messages.filter((message) => !blocked.some(({ id }) => id === message.senderId)),
+    [messages, blocked],
+  );
+  const visibleBubbles = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(bubbles).filter(([id]) => !blocked.some((player) => player.id === id)),
+      ),
+    [bubbles, blocked],
+  );
+
+  return useMemo(
+    () => ({
+      messages: visibleMessages,
+      open: open && !!roomId,
+      readOnly,
+      unread,
+      bubbles: visibleBubbles,
+      error,
+      draft,
+      setDraft,
+      sending,
+      connected,
+      historyLoaded,
+      openChat,
+      closeChat,
+      send,
+      enabled: !!roomId,
+    }),
+    [
+      visibleMessages,
+      open,
+      roomId,
+      readOnly,
+      unread,
+      visibleBubbles,
+      error,
+      draft,
+      sending,
+      connected,
+      historyLoaded,
+      openChat,
+      closeChat,
+      send,
+    ],
+  );
 }

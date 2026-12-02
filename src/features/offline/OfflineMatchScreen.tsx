@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { router } from 'expo-router';
 import {
   chooseBotMove,
@@ -10,17 +10,20 @@ import { rollOfflineSnlDice } from '../game/snakes-and-ladders/offlineSnl';
 import { useMatch, startMatch } from './match-store';
 import { Table } from '../game/table/Table';
 import { useLeave } from '../game/useLeave';
-import { Btn } from '../../shared/ui/primitives';
+import { EmptyState } from '../../shared/ui/FeedbackStates';
 import { Screen } from '../../shared/ui/Screen';
+
 export default function Offline() {
-  const { game, config } = useMatch(),
-    [notice, setNotice] = useState('');
+  const game = useMatch((s) => s.game);
+  const config = useMatch((s) => s.config);
+  const [notice, setNotice] = useState('');
   const [settledRevision, setSettledRevision] = useState<number>();
   const { confirm: leave, dialog: leaveDialog } = useLeave(() => {
     useMatch.setState({ game: null, config: null });
     router.replace('/');
   });
-  function roll() {
+
+  const roll = useCallback(() => {
     const state = useMatch.getState().game;
     if (!state || state.phase !== 'awaiting_roll') return;
     if (state.gameType === 'snakes_and_ladders') {
@@ -38,8 +41,9 @@ export default function Offline() {
       );
       useMatch.setState({ game: result.state });
     }
-  }
-  function move(id: string) {
+  }, []);
+
+  const move = useCallback((id: string) => {
     const state = useMatch.getState().game;
     if (!state) return;
     const r = moveOfflineToken(state, id);
@@ -53,7 +57,14 @@ export default function Offline() {
             : '',
     );
     useMatch.setState({ game: r.state });
-  }
+  }, []);
+
+  const rematch = useCallback(() => {
+    if (!config) return;
+    setNotice('');
+    startMatch(config);
+  }, [config]);
+
   useEffect(() => {
     if (!game || game.phase === 'finished' || game.revision !== settledRevision) return;
     const bot = game.players[game.currentPlayerIndex].isBot;
@@ -72,13 +83,20 @@ export default function Offline() {
       game.phase === 'awaiting_move' ? 120 : 450,
     );
     return () => clearTimeout(timer);
-  }, [game, settledRevision]);
+  }, [game, settledRevision, roll, move]);
+
   if (!game || !config)
     return (
       <Screen title="Offline match">
-        <Btn title="Choose a game" onPress={() => router.replace('/')} />
+        <EmptyState
+          title="No active match"
+          description="Pick Ludo or Snakes & Ladders from the home screen to start a table."
+          actionLabel="Choose a game"
+          onAction={() => router.replace('/')}
+        />
       </Screen>
     );
+
   return (
     <>
       <Table
@@ -91,10 +109,7 @@ export default function Offline() {
         onMove={move}
         onBoardSettled={setSettledRevision}
         onLeave={leave}
-        onRematch={() => {
-          setNotice('');
-          startMatch(config);
-        }}
+        onRematch={rematch}
       />
       {leaveDialog}
     </>

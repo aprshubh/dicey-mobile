@@ -12,6 +12,7 @@ import { cleanCode, openRoom } from './room-links';
 import type { PublicRoomSummary } from '../../shared/domain/types';
 import { AvatarCircle, Btn, Card, Label } from '../../shared/ui/primitives';
 import { Choices, Field } from '../../shared/ui/fields';
+import { EmptyState, ErrorState, SkeletonListRow, StatusBanner } from '../../shared/ui/FeedbackStates';
 import { Screen } from '../../shared/ui/Screen';
 import { lime, row, useTheme } from '../../shared/ui/theme';
 import { useAction } from '../../shared/hooks/useAction';
@@ -103,20 +104,33 @@ function Lobby() {
         </View>
         <Btn compact title="Join" label="Join room" disabled={code.length !== 6 || a.busy} onPress={() => join(code)} />
       </View>
-      {a.busy && !create && <Label accessibilityLiveRegion="polite">Connecting…</Label>}
-      {!!a.message && !create && <Label accessibilityLiveRegion="polite">{a.message}</Label>}
-      <View style={{ gap: 4 }}>
+      {a.busy && !create && <StatusBanner tone="info" message="Connecting to room…" />}
+      {!!a.message && !create && <ErrorState message={a.message} />}
+      <View style={{ gap: 8 }}>
         <View style={[row, { justifyContent: 'space-between' }]}>
           <Label bold size={18} accessibilityRole="header">
             Public rooms
           </Label>
           <Btn compact title={loading ? 'Refreshing…' : 'Refresh'} disabled={loading} onPress={() => void refresh(false)} />
         </View>
-        {!!error && <Label accessibilityLiveRegion="polite">{error}</Label>}
-        {!rooms.length && !error && (
-          <Label size={14} color={t.soft} accessibilityLiveRegion="polite">
-            {loading ? 'Looking for rooms…' : 'No public rooms are open'}
-          </Label>
+        {!!error && <ErrorState message={error} onRetry={() => void refresh(false)} busy={loading} />}
+        {!rooms.length && !error && loading && (
+          <View style={{ gap: 8 }}>
+            <SkeletonListRow />
+            <SkeletonListRow />
+            <SkeletonListRow />
+          </View>
+        )}
+        {!rooms.length && !error && !loading && (
+          <EmptyState
+            title="No public rooms open"
+            description="Create a public room for anyone to join, or start a private table and share your code."
+            actionLabel="Create room"
+            onAction={() => {
+              a.setMessage('');
+              setCreate(true);
+            }}
+          />
         )}
         <View style={{ gap: 8 }}>
           {rooms.map((r) => (
@@ -137,15 +151,17 @@ function Lobby() {
         <Sheet
           compact
           title="Create room"
+          dismissible={!a.busy}
           onClose={() => {
             setCreate(false);
             a.setMessage('');
           }}
           footer={
             <>
-              {!!a.message && <Label accessibilityLiveRegion="polite">{a.message}</Label>}
+              {!!a.message && <ErrorState message={a.message} />}
               <Btn
                 title={a.busy ? 'Creating room…' : 'Create room'}
+                loading={a.busy}
                 accent={lime}
                 disabled={a.busy}
                 onPress={() =>

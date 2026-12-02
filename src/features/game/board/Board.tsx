@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { memo, useEffect, useMemo } from 'react';
 import { Pressable, View } from 'react-native';
 import { Canvas, DashPathEffect, Image as SkiaImage, Oval, Picture, RoundedRect } from '@shopify/react-native-skia';
 import Animated, {
@@ -34,7 +34,7 @@ const easeOut = Easing.bezierFn(0, 0, 0.58, 1);
 const easeInOut = Easing.bezier(0.42, 0, 0.58, 1);
 const shiftDuration = 260;
 
-function Pawn({
+const Pawn = memo(function Pawn({
   pose, previous, plan, snl, legal, unit, clock, duration, onMove,
 }: {
   pose: Pose;
@@ -157,13 +157,13 @@ function Pawn({
             hapticTokenPick();
             onMove(pose.id);
           }}
-          hitSlop={Math.max(6, (44 / desiredScale - box) / 2)}
+          hitSlop={Math.max(6, (48 / desiredScale - box) / 2)}
           style={{ flex: 1 }}
         />
       )}
     </Animated.View>
   );
-}
+});
 
 function AnimatedOval({ cx, cy, rx, ry, color, opacity, strokeWidth, dashed }: {
   cx: number;
@@ -186,7 +186,7 @@ function AnimatedOval({ cx, cy, rx, ry, color, opacity, strokeWidth, dashed }: {
   );
 }
 
-export function Board({
+export const Board = memo(function Board({
   game, size, legal, onMove, angle, rollDelay, motion, heldPawnId,
 }: {
   game: GameState;
@@ -209,6 +209,10 @@ export function Board({
   const active = !snl && game.phase !== 'finished' ? BOARD_BASES.find((b) => b.color === activeColor) : undefined;
   const yardCenter = active ? rotate({ x: active.x + 120, y: active.y + 120 }, angle) : undefined;
   const showYard = !!yardCenter;
+  const previousById = useMemo(
+    () => new Map(motion.previous.map((pose) => [pose.id, pose])),
+    [motion.previous],
+  );
 
   useEffect(() => {
     const end = motion.duration + shiftDuration;
@@ -250,11 +254,11 @@ export function Board({
       {motion.current.filter((pose) => (!snl || pose.progress > 0) && (!reduced || pose.id !== heldPawnId)).map((pose) => (
         <Pawn
           key={pose.id} pose={pose} snl={snl} unit={unit}
-          previous={motion.previous.find((p) => p.id === pose.id)}
+          previous={previousById.get(pose.id)}
           plan={motion.moves.get(pose.id)} clock={clock} duration={motion.duration}
           legal={legal.has(pose.id)} onMove={onMove}
         />
       ))}
     </View>
   );
-}
+});

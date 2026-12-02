@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 import { router } from 'expo-router';
 import { authApi } from './api';
@@ -9,7 +9,8 @@ import { SignedIn } from './AuthScreen';
 import { useAccount } from './account-store';
 import type { UserMatchStats } from '../../shared/domain/types';
 import { AvatarCircle, Btn, Card, Label, StatTile } from '../../shared/ui/primitives';
-import { Field } from '../../shared/ui/fields';
+import { Field, type FieldHandle } from '../../shared/ui/fields';
+import { ErrorState, StatusBanner } from '../../shared/ui/FeedbackStates';
 import { Screen } from '../../shared/ui/Screen';
 import { Sheet } from '../../shared/ui/Sheet';
 import { lime, row, useTheme } from '../../shared/ui/theme';
@@ -19,6 +20,8 @@ function Profile() {
   const t = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const splitFields = width >= 320 && fontScale <= 1.25;
+  const usernameRef = useRef<FieldHandle>(null);
+  const newPasswordRef = useRef<FieldHandle>(null);
   const user = useAccount((s) => s.user)!,
     [name, setName] = useState(user.name),
     [username, setUsername] = useState(user.username ?? ''),
@@ -96,15 +99,36 @@ function Profile() {
         </Label>
         <View style={{ gap: 10, flexDirection: splitFields ? 'row' : 'column' }}>
           <View style={splitFields ? { flex: 1 } : undefined}>
-            <Field title="Name" value={name} onChangeText={setName} maxLength={40} autoCapitalize="words" />
+            <Field
+              title="Name"
+              value={name}
+              onChangeText={setName}
+              maxLength={40}
+              autoCapitalize="words"
+              autoComplete="name"
+              textContentType="name"
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => usernameRef.current?.focus()}
+            />
           </View>
           <View style={splitFields ? { flex: 1 } : undefined}>
-            <Field title="Username" value={username} onChangeText={setUsername} maxLength={20} />
+            <Field
+              ref={usernameRef}
+              title="Username"
+              value={username}
+              onChangeText={setUsername}
+              maxLength={20}
+              autoComplete="username"
+              textContentType="username"
+              returnKeyType="done"
+            />
           </View>
         </View>
         <Btn
           accent={lime}
-          title="Save profile"
+          loading={a.busy}
+          title={a.busy ? 'Saving…' : 'Save profile'}
           style={{ alignSelf: 'flex-start' }}
           disabled={a.busy}
           onPress={() =>
@@ -119,9 +143,10 @@ function Profile() {
           }
         />
         {!!a.message && (
-          <Label size={13.5} color={t.softGreenInk} accessibilityLiveRegion="polite">
-            {a.message}
-          </Label>
+          <StatusBanner
+            tone={a.message.includes('saved') || a.message.includes('updated') ? 'success' : 'danger'}
+            message={a.message}
+          />
         )}
       </Card>
 
@@ -170,7 +195,12 @@ function Profile() {
       </Card>
 
       {deleting && (
-        <Sheet title="Delete account" compact onClose={() => setDeleting(false)}>
+        <Sheet
+          title="Delete account"
+          compact
+          dismissible={!deleteAction.busy}
+          onClose={() => setDeleting(false)}
+        >
           <Label>
             Account deletion is permanent and cannot be undone. Your profile, credentials, friends
             list, match stats, and local room data will be deleted. Moderation reports may be
@@ -178,6 +208,7 @@ function Profile() {
           </Label>
           <Btn
             title={codeSent ? 'Resend email code' : 'Send email code'}
+            loading={deleteAction.busy && !codeSent}
             disabled={deleteAction.busy}
             onPress={() => deleteAction.run(async () => {
               const result = await authApi.requestDeleteAccountOtp();
@@ -192,11 +223,14 @@ function Profile() {
                 title="6-digit email code"
                 keyboardType="number-pad"
                 autoComplete="one-time-code"
+                textContentType="oneTimeCode"
                 maxLength={6}
                 value={otp}
                 onChangeText={(value) => setOtp(value.replace(/\D/g, ''))}
               />
               <Btn
+                danger
+                loading={deleteAction.busy}
                 title="Permanently delete account"
                 disabled={deleteAction.busy || !/^\d{6}$/.test(otp)}
                 onPress={() => deleteAction.run(async () => {
@@ -208,7 +242,7 @@ function Profile() {
               />
             </>
           )}
-          {!!deleteAction.message && <Label accessibilityLiveRegion="polite">{deleteAction.message}</Label>}
+          {!!deleteAction.message && <StatusBanner tone="info" message={deleteAction.message} />}
         </Sheet>
       )}
 
@@ -216,16 +250,16 @@ function Profile() {
         <Sheet
           title="Change password"
           compact
+          dismissible={!passwordAction.busy}
           onClose={closePassword}
           footer={
             <>
               {!!passwordAction.message && (
-                <Label size={14} accessibilityLiveRegion="polite">
-                  {passwordAction.message}
-                </Label>
+                <ErrorState message={passwordAction.message} />
               )}
               <Btn
                 title={passwordAction.busy ? 'Updating…' : 'Update password'}
+                loading={passwordAction.busy}
                 accent={lime}
                 disabled={passwordAction.busy || !password || !next}
                 onPress={() =>
@@ -244,14 +278,21 @@ function Profile() {
             title="Current password"
             secureTextEntry
             autoComplete="current-password"
+            textContentType="password"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => newPasswordRef.current?.focus()}
             value={password}
             onChangeText={setPassword}
           />
           <Field
+            ref={newPasswordRef}
             inSheet
             title="New password"
             secureTextEntry
             autoComplete="new-password"
+            textContentType="newPassword"
+            returnKeyType="done"
             value={next}
             onChangeText={setNext}
           />

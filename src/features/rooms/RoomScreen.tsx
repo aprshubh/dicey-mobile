@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Share, StyleSheet, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -16,6 +16,7 @@ import { useAccount } from '../account/account-store';
 import { refreshFriends } from '../friends/refresh-friends';
 import { Sheet } from '../../shared/ui/Sheet';
 import { Btn, Label } from '../../shared/ui/primitives';
+import { ErrorState, SkeletonListRow, StatusBanner } from '../../shared/ui/FeedbackStates';
 import { Screen } from '../../shared/ui/Screen';
 import { lime, row, useTheme } from '../../shared/ui/theme';
 import { useAction } from '../../shared/hooks/useAction';
@@ -30,9 +31,77 @@ import { COLOR_HEX } from '../game/board/colors';
 import type { RoomDocument } from '../../shared/domain/types';
 import { getLegalTokenIdsForGame } from '../game/ludo/offlineLudo';
 
+const InviteFriendsSheet = memo(function InviteFriendsSheet({
+  roomId,
+  roomPlayers,
+  maxPlayers,
+  sent,
+  loadingFriends,
+  inviteBusy,
+  inviteMessage,
+  onSendInvite,
+  onRetry,
+  onClose,
+}: {
+  roomId: string;
+  roomPlayers: RoomDocument['players'];
+  maxPlayers: number;
+  sent: string[];
+  loadingFriends: boolean;
+  inviteBusy: boolean;
+  inviteMessage: string;
+  onSendInvite: (friendId: string) => void;
+  onRetry: () => void;
+  onClose: () => void;
+}) {
+  const t = useTheme();
+  const friends = useAccount((s) => s.friends);
+  void roomId;
+
+  return (
+    <Sheet compact title="Invite friends" onClose={onClose}>
+      {loadingFriends && !friends && (
+        <View style={{ gap: 8 }}>
+          <SkeletonListRow />
+          <SkeletonListRow />
+        </View>
+      )}
+      {!loadingFriends && !inviteMessage && !friends?.friends.length && (
+        <Label color={t.soft}>No friends available to invite.</Label>
+      )}
+      {friends?.friends.map((f) => {
+        const inRoom = roomPlayers.some((p) => p.id === f.id);
+        const invited = sent.includes(f.id);
+        return (
+          <View key={f.id} style={[styles.player, { borderTopColor: t.divider }]}>
+            <Label bold style={{ flex: 1 }}>{f.name}</Label>
+            {inRoom || invited ? (
+              <Label size={13} color={t.soft}>{inRoom ? 'In room' : 'Invited'}</Label>
+            ) : (
+              <Btn
+                title="Invite"
+                label={`Invite ${f.name}`}
+                disabled={inviteBusy || roomPlayers.length >= maxPlayers}
+                onPress={() => onSendInvite(f.id)}
+              />
+            )}
+          </View>
+        );
+      })}
+      {!!inviteMessage && (
+        <ErrorState
+          message={inviteMessage}
+          retryLabel={!friends && !loadingFriends ? 'Retry' : undefined}
+          onRetry={!friends && !loadingFriends ? onRetry : undefined}
+        />
+      )}
+    </Sheet>
+  );
+});
+
 function Room({ id }: { id: string }) {
   const t = useTheme();
-  const { user, friends } = useAccount(),
+  const userId = useAccount((s) => s.user!.id),
     [room, setRoom] = useState<RoomDocument | null>(null),
     [roomUnavailable, setRoomUnavailable] = useState(false),
     [status, setStatus] = useState(realtimeClient.getConnectionStatus()),
@@ -45,14 +114,13 @@ function Room({ id }: { id: string }) {
     [settledRevision, setSettledRevision] = useState<number>(),
     a = useAction(),
     inviteAction = useAction();
-  const { setMessage } = a,
+  const { run: runAction, setMessage } = a,
     alive = useRef(true),
     unavailable = useRef(false),
     refreshId = useRef(0),
     pendingMoveRevision = useRef<number | null>(null),
     autoMoveAttemptedRevision = useRef<number | null>(null),
-    inviteTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>()),
-    userId = user!.id;
+    inviteTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const apply = useCallback(
     (update: RoomDocument) => {
       if (alive.current && !unavailable.current && update.id === id) {
@@ -187,7 +255,7 @@ function Room({ id }: { id: string }) {
   );
   const action = useCallback(
     (fn: () => Promise<RoomDocument>) =>
-      a.run(async () => {
+      runAction(async () => {
         try {
           apply(await fn());
         } catch (e) {
@@ -198,7 +266,7 @@ function Room({ id }: { id: string }) {
           throw e;
         }
       }),
-    [a, apply, refresh],
+    [runAction, apply, refresh],
   );
   const submitMove = useCallback(
     (tokenId: string, revision: number) => {
@@ -253,31 +321,18 @@ function Room({ id }: { id: string }) {
         onClose={chat.closeChat}
       />
     ) : inviting && room?.status === 'waiting' ? (
-      <Sheet compact title="Invite friends" onClose={() => setInviting(false)}>
-        {loadingFriends && !friends && <Label accessibilityLiveRegion="polite">Loading friends…</Label>}
-        {!loadingFriends && !inviteAction.message && !friends?.friends.length && <Label>No friends available to invite.</Label>}
-        {friends?.friends.map((f) => {
-          const inRoom = room.players.some((p) => p.id === f.id);
-          const invited = sent.includes(f.id);
-          return (
-            <View key={f.id} style={[styles.player, { borderTopColor: t.divider }]}>
-              <Label bold style={{ flex: 1 }}>{f.name}</Label>
-              {inRoom || invited ? (
-                <Label size={13} color={t.soft}>{inRoom ? 'In room' : 'Invited'}</Label>
-              ) : (
-                <Btn
-                  title="Invite"
-                  label={`Invite ${f.name}`}
-                  disabled={inviteAction.busy || room.players.length >= room.maxPlayers}
-                  onPress={() => sendInvite(f.id)}
-                />
-              )}
-            </View>
-          );
-        })}
-        {!!inviteAction.message && <Label accessibilityLiveRegion="polite">{inviteAction.message}</Label>}
-        {!friends && !loadingFriends && !!inviteAction.message && <Btn title="Retry" onPress={openInvites} />}
-      </Sheet>
+      <InviteFriendsSheet
+        roomId={id}
+        roomPlayers={room.players}
+        maxPlayers={room.maxPlayers}
+        sent={sent}
+        loadingFriends={loadingFriends}
+        inviteBusy={inviteAction.busy}
+        inviteMessage={inviteAction.message}
+        onSendInvite={sendInvite}
+        onRetry={openInvites}
+        onClose={() => setInviting(false)}
+      />
     ) : null;
   const roomReady = status === 'connected' && roomSubscribed;
   const statusLabel = roomReady
@@ -320,10 +375,47 @@ function Room({ id }: { id: string }) {
       {chat.enabled && !voice.supported && <Label size={12}>Room voice is unavailable in this build.</Label>}
     </>
   );
+  const roomRevision = room?.revision;
+  const handleRoll = useCallback(
+    () => (roomRevision !== undefined ? action(() => roomsApi.rollDice(id, roomRevision)) : undefined),
+    [action, id, roomRevision],
+  );
+  const handleMove = useCallback(
+    (token: string) => {
+      if (roomRevision !== undefined) submitMove(token, roomRevision);
+    },
+    [submitMove, roomRevision],
+  );
+  const handleRematch = useCallback(
+    () => action(() => roomsApi.requestRematch(id)),
+    [action, id],
+  );
+  const tableRoomControls = useMemo(
+    () =>
+      chat.enabled
+        ? {
+            userId,
+            voice,
+            bubbles: chat.bubbles,
+            openChat: chat.openChat,
+            chatUnread: chat.unread,
+          }
+        : undefined,
+    [chat.enabled, userId, voice, chat.bubbles, chat.openChat, chat.unread],
+  );
+
   if (!room)
     return (
       <Screen title="Room">
-        <Label>{a.message || 'Opening room…'}</Label>
+        {a.message ? (
+          <ErrorState message={a.message} />
+        ) : (
+          <View style={{ gap: 8 }}>
+            <StatusBanner tone="info" message="Opening room…" />
+            <SkeletonListRow />
+            <SkeletonListRow />
+          </View>
+        )}
         {roomUnavailable
           ? <Btn title="Return to lobby" onPress={returnToLobby} />
           : <Btn title="Retry" onPress={() => a.run(refresh)} />}
@@ -342,17 +434,7 @@ function Room({ id }: { id: string }) {
           perspective={me?.color}
           mine={game.players[game.currentPlayerIndex].id === userId}
           presence={presence}
-          roomControls={
-            chat.enabled
-              ? {
-                  userId,
-                  voice,
-                  bubbles: chat.bubbles,
-                  openChat: chat.openChat,
-                  chatUnread: chat.unread,
-                }
-              : undefined
-          }
+          roomControls={tableRoomControls}
           busy={a.busy || !!(voted && game.phase === 'finished')}
           extra={
             <View style={{ gap: 4 }}>
@@ -362,11 +444,11 @@ function Room({ id }: { id: string }) {
             </View>
           }
           notice={a.message}
-          onRoll={() => action(() => roomsApi.rollDice(id, room.revision))}
-          onMove={(token) => submitMove(token, room.revision)}
+          onRoll={handleRoll}
+          onMove={handleMove}
           onBoardSettled={setSettledRevision}
           onLeave={leave}
-          onRematch={() => action(() => roomsApi.requestRematch(id))}
+          onRematch={handleRematch}
           rematchLabel={
             (voted ? 'Voted' : 'Rematch') +
             ' · ' +

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image, Modal, Pressable, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Canvas, Circle, Path, Skia } from '@shopify/react-native-skia';
@@ -23,6 +23,7 @@ import {
 } from '../ludo/offlineLudo';
 import { BOARD_PERSPECTIVE } from '../ludo/board.constants';
 import { Btn, Card, Label } from '../../../shared/ui/primitives';
+import { cancelAllHaptics } from '../../../shared/ui/haptics';
 import { Screen } from '../../../shared/ui/Screen';
 import { forest, forestLime, lime, useTheme } from '../../../shared/ui/theme';
 import { Board, pawnImages } from '../board/Board';
@@ -32,6 +33,7 @@ import { GameFooterDock } from './GameFooterDock';
 import { DICE_SETTLE_MS } from '../motion';
 import { PlayerVoiceControls } from '../../rooms/PlayerVoiceControls';
 import type { RoomVoiceControls } from '../../rooms/useRoomVoice';
+import { usePlayerSpeaking } from '../../rooms/voice-speaking-store';
 
 type ViewNode = React.ComponentRef<typeof View>;
 type RoomControls = {
@@ -42,7 +44,7 @@ type RoomControls = {
   chatUnread?: number;
 };
 
-function Timer({ expires }: { expires: string }) {
+const Timer = memo(function Timer({ expires }: { expires: string }) {
   const remaining = useCallback(
     () => Math.max(0, Math.ceil((Date.parse(expires) - getServerNowMs()) / 1000)),
     [expires],
@@ -63,7 +65,10 @@ function Timer({ expires }: { expires: string }) {
     return arc.detach();
   }, [seconds, totalSeconds]);
   return (
-    <View style={{ width: 32, height: 32, justifyContent: 'center', alignItems: 'center' }}>
+    <View
+      accessibilityLabel={`${seconds} seconds remaining`}
+      style={{ width: 32, height: 32, justifyContent: 'center', alignItems: 'center' }}
+    >
       <Canvas style={{ position: 'absolute', width: 32, height: 32 }}>
         <Circle cx={16} cy={16} r={14} color="#aaa" style="stroke" strokeWidth={2} />
         <Path
@@ -78,9 +83,9 @@ function Timer({ expires }: { expires: string }) {
       </Label>
     </View>
   );
-}
+});
 
-function Tray({
+const Tray = memo(function Tray({
   player,
   align,
   active,
@@ -118,6 +123,7 @@ function Tray({
   compact: boolean;
 }) {
   const t = useTheme();
+  const speaking = usePlayerSpeaking(player?.id);
   const [face, setFace] = useState(() =>
     lastRoll && player?.id === lastRoll.playerId
       ? { value: lastRoll.value, id: lastRoll.rollId }
@@ -130,7 +136,6 @@ function Tray({
   if (!player) return <View style={{ flex: 1 }} />;
 
   const accent = COLOR_HEX[player.color];
-  const speaking = !!roomControls?.voice.speaking[player.id];
   const bubble = roomControls?.bubbles[player.id];
   const snlSquare = snl && !dockedBeforeLaunch ? Math.max(0, player.tokens[0]?.progress ?? 0) : 0;
   const docked = snlSquare === 0 && player.finishRank !== 99;
@@ -332,7 +337,7 @@ function Tray({
       )}
     </View>
   );
-}
+});
 
 export type TableProps = {
   game: GameState;
@@ -453,14 +458,20 @@ export function Table({
     return () => clearTimeout(id);
   }, [departingRoll, rollDelay]);
 
-  const changes = game.players.flatMap((player) =>
-    player.tokens.map((token) => ({
-      color: player.color,
-      after: token.progress,
-      before:
-        before.players.find((p) => p.id === player.id)?.tokens.find((t) => t.id === token.id)
-          ?.progress ?? token.progress,
-    })),
+  useEffect(() => () => cancelAllHaptics(), []);
+
+  const changes = useMemo(
+    () =>
+      game.players.flatMap((player) =>
+        player.tokens.map((token) => ({
+          color: player.color,
+          after: token.progress,
+          before:
+            before.players.find((p) => p.id === player.id)?.tokens.find((t) => t.id === token.id)
+              ?.progress ?? token.progress,
+        })),
+      ),
+    [game.players, before.players],
   );
   const advance = !snl ? changes.find((change) => change.after > change.before) : undefined;
   const captured = !snl && changes.some((change) => change.before >= 0 && change.after < 0);
@@ -543,10 +554,14 @@ export function Table({
   }, [cooldown, game.revision, onBoardSettled]);
 
   const ready = mine && !busy && !cooldown && !waitingForRoll;
-  const legal = new Set(
-    ready && game.phase === 'awaiting_move' && game.diceValue
-      ? getLegalTokenIdsForGame(game, active.id, game.diceValue)
-      : [],
+  const legal = useMemo(
+    () =>
+      new Set(
+        ready && game.phase === 'awaiting_move' && game.diceValue
+          ? getLegalTokenIdsForGame(game, active.id, game.diceValue)
+          : [],
+      ),
+    [ready, game, active.id],
   );
   const rollDice = () => {
     if (!ready || game.phase !== 'awaiting_roll' || rollRequest.current) return;
@@ -722,22 +737,25 @@ export function Table({
         </View>
 
         {finished && !cooldown && (
-          <Modal transparent animationType="fade" onRequestClose={onLeave}>
+          <Modal transparent statusBarTranslucent animationType="fade" onRequestClose={onLeave}>
             <View
+              accessibilityViewIsModal
               style={{
                 flex: 1,
                 padding: 22,
-                backgroundColor: '#101216ad',
+                backgroundColor: theme.overlay,
                 justifyContent: 'center',
               }}
             >
               <Card>
-                <LottieView
-                  autoPlay
-                  loop={false}
-                  source={require('../../../../assets/confetti.json')}
-                  style={{ position: 'absolute', width: '100%', height: 150 }}
-                />
+                {!reduced && (
+                  <LottieView
+                    autoPlay
+                    loop={false}
+                    source={require('../../../../assets/confetti.json')}
+                    style={{ position: 'absolute', width: '100%', height: 150 }}
+                  />
+                )}
                 <Label bold size={25}>
                   🏆 {game.winnerTeamId ? 'Team ' + game.winnerTeamId : (winner?.name ?? 'Winner')}{' '}
                   wins!

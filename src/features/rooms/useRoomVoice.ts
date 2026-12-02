@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { realtimeClient } from '../../shared/network/realtime';
@@ -9,6 +9,25 @@ import { voiceRuntime } from './voice-platform';
 import { roomsApi } from './api';
 import { trackEvent } from '../../shared/observability/telemetry';
 import { initialVoiceState, RoomVoiceSession, type VoiceState } from './room-voice-session';
+import { clearVoiceSpeakingMap, setVoiceSpeakingMap } from './voice-speaking-store';
+
+function sameBoolMap(a: Record<string, boolean>, b: Record<string, boolean>): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((k) => Boolean(a[k]) === Boolean(b[k]));
+}
+
+function sameNonSpeakingVoiceState(a: VoiceState, b: VoiceState): boolean {
+  return (
+    a.micOn === b.micOn &&
+    a.micBusy === b.micBusy &&
+    a.speakerOn === b.speakerOn &&
+    a.error === b.error &&
+    sameBoolMap(a.remoteMic, b.remoteMic) &&
+    sameBoolMap(a.mutedPeers, b.mutedPeers)
+  );
+}
 
 export function useRoomVoice(room: RoomDocument | null, userId: string, blocked: readonly { id: string }[]) {
   const roomId = room && room.status !== 'finished' && room.game?.phase !== 'finished' ? room.id : null;
@@ -25,8 +44,16 @@ export function useRoomVoice(room: RoomDocument | null, userId: string, blocked:
   }
 
   useEffect(() => {
-    if (!roomId || !voiceRuntime) return;
-    const session = new RoomVoiceSession(roomId, userId, voiceRuntime, realtimeClient, setState);
+    if (!roomId || !voiceRuntime) {
+      clearVoiceSpeakingMap();
+      return;
+    }
+    const handleState = (next: VoiceState) => {
+      setVoiceSpeakingMap(next.speaking);
+      setVoiceSpeaking(Object.keys(next.speaking).some((id) => id !== userId && next.speaking[id]));
+      setState((prev) => (sameNonSpeakingVoiceState(prev, next) ? prev : next));
+    };
+    const session = new RoomVoiceSession(roomId, userId, voiceRuntime, realtimeClient, handleState);
     current.current = session;
     if (AppState.currentState === 'background') session.setActive(false);
     else session.sync();
@@ -54,6 +81,7 @@ export function useRoomVoice(room: RoomDocument | null, userId: string, blocked:
       subscription.remove();
       session.dispose();
       current.current = null;
+      clearVoiceSpeakingMap();
       setVoiceSpeaking(false);
     };
   }, [roomId, userId]);
@@ -75,19 +103,31 @@ export function useRoomVoice(room: RoomDocument | null, userId: string, blocked:
     current.current?.setVolume(volume);
   }, [roomId, userId, volume]);
 
-  const remoteSpeaking = Object.keys(state.speaking).some((id) => id !== userId);
-  useEffect(() => {
-    setVoiceSpeaking(remoteSpeaking);
-  }, [remoteSpeaking]);
+  const isBlocked = useCallback(
+    (id: string) => blocked.some((player) => player.id === id),
+    [blocked],
+  );
+  const toggleMic = useCallback(() => {
+    void current.current?.toggleMic();
+  }, []);
+  const toggleSpeaker = useCallback(() => {
+    current.current?.toggleSpeaker();
+  }, []);
+  const togglePeerMute = useCallback((id: string) => {
+    current.current?.togglePeerMute(id);
+  }, []);
 
-  return {
-    ...state,
-    isBlocked: (id: string) => blocked.some((player) => player.id === id),
-    supported: !!voiceRuntime,
-    toggleMic: () => { void current.current?.toggleMic(); },
-    toggleSpeaker: () => current.current?.toggleSpeaker(),
-    togglePeerMute: (id: string) => current.current?.togglePeerMute(id),
-  };
+  return useMemo(
+    () => ({
+      ...state,
+      isBlocked,
+      supported: !!voiceRuntime,
+      toggleMic,
+      toggleSpeaker,
+      togglePeerMute,
+    }),
+    [state, isBlocked, toggleMic, toggleSpeaker, togglePeerMute],
+  );
 }
 
 export type RoomVoiceControls = ReturnType<typeof useRoomVoice>;

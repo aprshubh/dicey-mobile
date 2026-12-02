@@ -1,7 +1,18 @@
 import type { ReactNode } from 'react';
-import { Text, View, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
-import { RaisedButton } from './RaisedButton';
+import {
+  ActivityIndicator,
+  Text,
+  View,
+  type StyleProp,
+  type TextProps,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
+import { RaisedButton, type HapticKind } from './RaisedButton';
 import { forest, forestLime, ink, lime, limeBorder, useTheme } from './theme';
+import { minTouchSlop } from './tokens';
+
+const COMPACT_HIT_SLOP = minTouchSlop(42, 38);
 
 export function Label({
   children,
@@ -20,7 +31,7 @@ export function Label({
   color?: string;
   bold?: boolean;
   mono?: boolean;
-  style?: TextStyle;
+  style?: StyleProp<TextStyle>;
   accessibilityRole?: TextProps['accessibilityRole'];
   accessibilityLiveRegion?: TextProps['accessibilityLiveRegion'];
 }) {
@@ -57,7 +68,7 @@ export function Card({
   children: ReactNode;
   fill?: string;
   borderColor?: string;
-  style?: ViewStyle;
+  style?: StyleProp<ViewStyle>;
 }) {
   const t = useTheme();
   return (
@@ -89,60 +100,80 @@ export function Btn({
   onPress,
   accent,
   disabled,
+  loading = false,
+  danger = false,
   style,
   label,
   selected,
   compact = false,
+  haptic,
 }: {
   title: string;
   onPress: () => void;
   accent?: string;
   disabled?: boolean;
+  loading?: boolean;
+  danger?: boolean;
   style?: ViewStyle;
   label?: string;
   selected?: boolean;
   compact?: boolean;
+  haptic?: HapticKind;
 }) {
   const t = useTheme();
-  const isLime = accent === lime;
-  const isForestSelected = selected && !accent;
-  const fill = isForestSelected ? forest : (accent ?? t.surface);
-  const edge = isLime
-    ? forestLime
+  const isLime = accent === lime && !danger;
+  const isForestSelected = selected && !accent && !danger;
+  const fill = danger
+    ? t.danger
     : isForestSelected
-      ? limeBorder
-      : accent
-        ? 'rgba(0,0,0,0.16)'
-        : t.line;
-  const textColor = isLime
-    ? '#111a08'
-    : isForestSelected
-      ? '#ffffff'
-      : accent
-        ? ink
-        : t.ink;
+      ? forest
+      : (accent ?? t.surface);
+  const edge = danger
+    ? t.dangerEdge
+    : isLime
+      ? forestLime
+      : isForestSelected
+        ? limeBorder
+        : accent
+          ? 'rgba(0,0,0,0.16)'
+          : t.line;
+  const textColor = danger
+    ? '#ffffff'
+    : isLime
+      ? '#111a08'
+      : isForestSelected
+        ? '#ffffff'
+        : accent
+          ? ink
+          : t.ink;
+  const isDisabled = !!disabled || loading;
 
   return (
     <RaisedButton
       accessibilityLabel={label ?? title}
       accessibilityRole={selected === undefined ? 'button' : 'radio'}
-      accessibilityState={{ disabled: !!disabled, checked: selected }}
-      disabled={disabled}
+      accessibilityState={{ disabled: isDisabled, busy: loading, checked: selected }}
+      disabled={isDisabled}
+      hitSlop={compact ? COMPACT_HIT_SLOP : undefined}
+      haptic={haptic ?? (isLime ? 'primary' : undefined)}
       onPress={onPress}
       fill={fill}
       edge={edge}
       radius={compact ? 12 : 14}
-      depth={isLime || isForestSelected ? 2 : 1}
+      depth={isLime || isForestSelected || danger ? 2 : 1}
       style={style}
       faceStyle={{
         minWidth: 42,
         minHeight: compact ? 38 : 46,
+        flexDirection: 'row',
+        gap: 7,
         alignItems: 'center',
         justifyContent: 'center',
         paddingHorizontal: compact ? 12 : 16,
         paddingVertical: compact ? 6 : 10,
       }}
     >
+      {loading && <ActivityIndicator size="small" color={textColor} />}
       <Label bold size={compact ? 13.5 : 15} color={textColor}>
         {title}
       </Label>
@@ -167,6 +198,7 @@ export function AvatarCircle({
   const bg = color ?? AVATAR_COLORS[hash % AVATAR_COLORS.length];
   return (
     <View
+      accessible={false}
       style={{
         width: size,
         height: size,
@@ -198,6 +230,7 @@ export function StatTile({
     tone === 'peach' ? t.peachBorder : tone === 'mint' ? t.mintBorder : t.skyBorder;
   return (
     <View
+      accessibilityLabel={`${label}: ${value}`}
       style={{
         flex: 1,
         minWidth: 90,

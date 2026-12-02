@@ -15,6 +15,9 @@ import { Label } from './primitives';
 import { RaisedButton } from './RaisedButton';
 import { VectorIcon } from './skia/VectorIcons';
 import { forest, forestLime, row, useTheme } from './theme';
+import { minTouchSlop } from './tokens';
+
+const BACK_HIT_SLOP = minTouchSlop(40);
 
 export function Screen({
   title,
@@ -48,10 +51,12 @@ export function Screen({
   const backButton = back && (
     <RaisedButton
       accessibilityLabel="Go back"
+      hitSlop={BACK_HIT_SLOP}
       fill={t.surface}
       edge={t.line}
       radius={20}
       depth={1}
+      debounceMs={250}
       onPress={onBack ?? (() => (router.canGoBack() ? router.back() : router.replace('/')))}
       faceStyle={{
         width: 40,
