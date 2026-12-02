@@ -116,7 +116,7 @@ async function smoke() {
     await page.getByRole('button', { name: 'Roll dice' }).waitFor();
     await page.getByRole('button', { name: 'Go back' }).click();
     await page.getByText('Leave match?', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Stay' }).click();
+    await page.getByRole('button', { name: /^(Stay|Keep playing)$/ }).click();
     await page.getByText('Leave match?', { exact: true }).waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: 'Go back' }).click();
     await page.getByRole('button', { name: 'Leave match', exact: true }).click();
@@ -129,7 +129,10 @@ async function smoke() {
     const field = page.getByRole('textbox', { name: 'Message' });
     await field.fill('Hello');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
-    const frame = await nextFrame;
+    const frame = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error('Chat send frame did not arrive.')), 5000);
+      void nextFrame.then((message) => { clearTimeout(timer); resolve(message); });
+    });
     assert.match(frame.clientMessageId, /^[0-9a-f-]{36}$/i);
     const emitChat = (id, clientMessageId, sender, text) =>
       socket.send(JSON.stringify({
@@ -175,7 +178,8 @@ async function smoke() {
       await page.goto(origin + '/lobby');
       await page.getByText('Maintenance in progress', { exact: true }).waitFor();
       await page.getByRole('button', { name: 'Back to Home', exact: true }).click();
-      await page.getByText('Pick a game').waitFor();
+      await page.waitForURL(origin + '/');
+      await page.getByText('Pick a game', { exact: true }).filter({ visible: true }).first().waitFor();
       await save(game);
       await page.goto(origin + '/game/offline');
       await page.getByRole('button', { name: 'Roll dice' }).waitFor();
