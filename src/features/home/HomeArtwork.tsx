@@ -1,87 +1,18 @@
-import React, { memo, useMemo } from 'react';
+import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import {
   Canvas,
   Circle,
   Group,
-  ImageSVG,
   Line,
   LinearGradient,
   Oval,
   Path,
   RadialGradient,
   RoundedRect,
-  Skia,
   vec,
-  type SkSVG,
 } from '@shopify/react-native-skia';
-
-const BRAND_BADGE_SVG_MARKUP = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 88 88">
-  <defs>
-    <linearGradient id="bgGrad" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="88" y2="88">
-      <stop offset="0%" stop-color="#1d5b0d"/>
-      <stop offset="55%" stop-color="#2c7615"/>
-      <stop offset="100%" stop-color="#143c08"/>
-    </linearGradient>
-    <linearGradient id="dieFace" gradientUnits="userSpaceOnUse" x1="-22" y1="-22" x2="22" y2="22">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="65%" stop-color="#f6f3e8"/>
-      <stop offset="100%" stop-color="#e3dcc6"/>
-    </linearGradient>
-  </defs>
-  <rect x="4" y="4" width="80" height="80" rx="22" fill="url(#bgGrad)"/>
-  <rect x="5.5" y="5.5" width="77" height="77" rx="20.5" fill="none" stroke="#9be024" stroke-width="4.5"/>
-  <g transform="translate(44,44) rotate(-8)">
-    <rect x="-22" y="-19" width="44" height="44" rx="11" fill="#0d2b05" fill-opacity="0.34"/>
-    <rect x="-22" y="-22" width="44" height="44" rx="11" fill="url(#dieFace)" stroke="#ffffff" stroke-width="1.5"/>
-    <circle cx="-10.5" cy="-10.5" r="4.2" fill="#1e560e"/>
-    <circle cx="10.5" cy="-10.5" r="4.2" fill="#1e560e"/>
-    <circle cx="0" cy="0" r="4.4" fill="#2e7e14"/>
-    <circle cx="-10.5" cy="10.5" r="4.2" fill="#1e560e"/>
-    <circle cx="10.5" cy="10.5" r="4.2" fill="#1e560e"/>
-  </g>
-</svg>`;
-
-const FLOATING_DIE_SVG_MARKUP = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
-  <defs>
-    <linearGradient id="dieBody" gradientUnits="userSpaceOnUse" x1="-36" y1="-36" x2="36" y2="36">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="55%" stop-color="#f7f4ea"/>
-      <stop offset="100%" stop-color="#dfd7c0"/>
-    </linearGradient>
-    <linearGradient id="dieEdge" gradientUnits="userSpaceOnUse" x1="-36" y1="-32" x2="36" y2="40">
-      <stop offset="0%" stop-color="#e5dec9"/>
-      <stop offset="100%" stop-color="#bfb496"/>
-    </linearGradient>
-  </defs>
-  <g transform="translate(60,58) rotate(11)">
-    <rect x="-35" y="-29" width="70" height="70" rx="17" fill="#0b2806" fill-opacity="0.26"/>
-    <rect x="-36" y="-32" width="72" height="72" rx="18" fill="url(#dieEdge)"/>
-    <rect x="-36" y="-36" width="72" height="72" rx="18" fill="url(#dieBody)" stroke="#ffffff" stroke-width="2.2"/>
-    <circle cx="-16.5" cy="-16.5" r="6.2" fill="#1c4f0e"/>
-    <circle cx="16.5" cy="-16.5" r="6.2" fill="#1c4f0e"/>
-    <circle cx="0" cy="0" r="6.5" fill="#2e8214"/>
-    <circle cx="-16.5" cy="16.5" r="6.2" fill="#1c4f0e"/>
-    <circle cx="16.5" cy="16.5" r="6.2" fill="#1c4f0e"/>
-  </g>
-</svg>`;
-
-let cachedBrandBadgeSvg: SkSVG | null = null;
-let cachedFloatingDieSvg: SkSVG | null = null;
-
-function getBrandBadgeSvg(): SkSVG | null {
-  if (!cachedBrandBadgeSvg) {
-    cachedBrandBadgeSvg = Skia.SVG.MakeFromString(BRAND_BADGE_SVG_MARKUP);
-  }
-  return cachedBrandBadgeSvg;
-}
-
-function getFloatingDieSvg(): SkSVG | null {
-  if (!cachedFloatingDieSvg) {
-    cachedFloatingDieSvg = Skia.SVG.MakeFromString(FLOATING_DIE_SVG_MARKUP);
-  }
-  return cachedFloatingDieSvg;
-}
+export { BrandBadgeArt, AnimatedOnlineDieArt } from './DiceyLogoArt';
 
 type PawnColor = 'red' | 'blue' | 'green' | 'yellow';
 
@@ -416,24 +347,8 @@ function IsometricLudoBoard3D({
   );
 }
 
-export { TopBackdropArt, FooterWaveArt } from '../../shared/ui/skia/BackdropArt';
+export { TopBackdropArt } from '../../shared/ui/skia/BackdropArt';
 export { VectorIcon as HomeIcon, type VectorIconName as HomeIconName } from '../../shared/ui/skia/VectorIcons';
-
-/**
- * Header brand rounded square icon with lime border & crisp pure SVG die.
- */
-export const BrandBadgeArt = memo(function BrandBadgeArt({ size = 44 }: { size?: number }) {
-  const svg = useMemo(() => getBrandBadgeSvg(), []);
-  if (!svg) return <View style={{ width: size, height: size }} />;
-  const scale = size / 88;
-  return (
-    <Canvas style={{ width: size, height: size }}>
-      <Group transform={[{ scale }]}>
-        <ImageSVG svg={svg} x={0} y={0} width={88} height={88} />
-      </Group>
-    </Canvas>
-  );
-});
 
 /**
  * 3 green sparkle rays next to "Dicey" wordmark.
@@ -877,22 +792,6 @@ export function PlayOnlineBackdropArt({
     </View>
   );
 }
-
-/**
- * Crisp pure SVG Ludo die rendered separately so it floats smoothly above the Play Online pedestal.
- */
-export const OnlineFloatingDieArt = memo(function OnlineFloatingDieArt({ size = 82 }: { size?: number }) {
-  const svg = useMemo(() => getFloatingDieSvg(), []);
-  if (!svg) return <View style={{ width: size, height: size }} />;
-  const scale = size / 120;
-  return (
-    <Canvas style={{ width: size, height: size }}>
-      <Group transform={[{ scale }]}>
-        <ImageSVG svg={svg} x={0} y={0} width={120} height={120} />
-      </Group>
-    </Canvas>
-  );
-});
 
 /**
  * Vs. Computer card background + cute AI robot behind a mini 3D Ludo board.

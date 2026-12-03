@@ -1,5 +1,8 @@
 import { Easing } from 'react-native-reanimated';
 
+/**
+ * 4-point spacing scale. Avoid arbitrary off-grid numbers (e.g. 13, 17, 19).
+ */
 export const SPACING = {
   xxs: 2,
   xs: 4,
@@ -9,42 +12,60 @@ export const SPACING = {
   xl: 20,
   xxl: 24,
   xxxl: 32,
+  huge: 48,
+  giant: 64,
 } as const;
 
 export const RADIUS = {
   xs: 6,
-  sm: 10,
+  sm: 8,
+  input: 12,
+  iconButton: 12,
   md: 14,
-  lg: 18,
-  xl: 22,
+  button: 14,
+  lg: 16,
+  card: 20,
+  xl: 20,
   xxl: 28,
+  sheet: 28,
   pill: 999,
 } as const;
 
+export const BUTTON_HEIGHT = {
+  small: 36,
+  regular: 44,
+  large: 52,
+} as const;
+
+export const HEADER_HEIGHT = 56;
+export const BOTTOM_NAV_HEIGHT = 64;
+
 export const FONT_SIZE = {
   micro: 10,
-  caption: 11.5,
-  footnote: 12.5,
+  caption: 12,
+  footnote: 12,
   subhead: 14,
-  body: 15.5,
-  title3: 17.5,
+  body: 15,
+  cardTitle: 16,
+  sectionTitle: 18,
+  title3: 18,
   title2: 20,
   title1: 24,
-  display: 29,
+  display: 32,
 } as const;
 
 export const TOUCH_TARGET = {
   min: 48,
-  compact: 38,
-  icon: 40,
+  compact: 36,
+  icon: 44,
 } as const;
 
 export const OPACITY = {
   disabled: 0.48,
   pressed: 0.78,
   muted: 0.65,
-  backdropLight: 0.52,
-  backdropDark: 0.76,
+  backdropLight: 0.48,
+  backdropDark: 0.74,
 } as const;
 
 export const Z_INDEX = {
@@ -59,7 +80,7 @@ export const Z_INDEX = {
 } as const;
 
 export const SCREEN_PADDING = {
-  horizontal: 16,
+  horizontal: 20,
   top: 16,
   maxWidth: 620,
   homeMaxWidth: 440,
@@ -68,21 +89,22 @@ export const SCREEN_PADDING = {
 
 export const MOTION = {
   duration: {
-    pressIn: 90,
-    pressOut: 180,
-    toggle: 175,
-    screen: 260,
+    pressIn: 120,
+    pressOut: 160,
+    toggle: 180,
+    screen: 240,
+    sheet: 280,
     modal: 220,
     toast: 200,
     expand: 200,
-    crossfade: 260,
+    crossfade: 240,
     skeleton: 1100,
   },
   spring: {
-    pressIn: { damping: 18, stiffness: 380, mass: 0.55 },
-    pressOut: { damping: 16, stiffness: 280, mass: 0.65 },
-    cardIn: { damping: 20, stiffness: 340, mass: 0.6 },
-    cardOut: { damping: 17, stiffness: 260, mass: 0.7 },
+    pressIn: { damping: 20, stiffness: 400, mass: 0.55 },
+    pressOut: { damping: 18, stiffness: 300, mass: 0.65 },
+    cardIn: { damping: 22, stiffness: 340, mass: 0.6 },
+    cardOut: { damping: 18, stiffness: 280, mass: 0.68 },
     sheet: { damping: 26, stiffness: 300, mass: 0.8 },
   },
   easing: {

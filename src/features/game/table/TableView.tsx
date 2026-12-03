@@ -1,7 +1,6 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Image, Modal, Pressable, useWindowDimensions, View } from 'react-native';
+import { Image, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Canvas, Circle, Path, Skia } from '@shopify/react-native-skia';
 import { useKeepAwake } from 'expo-keep-awake';
 import LottieView from 'lottie-react-native';
 import { COLOR_HEX } from '../board/colors';
@@ -22,20 +21,23 @@ import {
   getLegalTokenIdsForGame,
 } from '../ludo/offlineLudo';
 import { BOARD_PERSPECTIVE } from '../ludo/board.constants';
-import { Btn, Card, Label } from '../../../shared/ui/primitives';
+import { Btn, Label, PillBadge } from '../../../shared/ui/primitives';
+import { Dialog } from '../../../shared/ui/Dialog';
 import { cancelAllHaptics } from '../../../shared/ui/haptics';
 import { Screen } from '../../../shared/ui/Screen';
-import { forest, forestLime, lime, useTheme } from '../../../shared/ui/theme';
+import { forest, forestLime, useTheme } from '../../../shared/ui/theme';
 import { Board, pawnImages } from '../board/Board';
 import { planBoardMotion, type Docks } from '../board/board-motion';
 import { Dice } from './Dice';
 import { GameFooterDock } from './GameFooterDock';
-import { DICE_SETTLE_MS } from '../motion';
-import { PlayerVoiceControls } from '../../rooms/PlayerVoiceControls';
+import { StickyHeader, stickyHeaderHeight } from '../../../shared/ui/StickyHeader';
+import { Sheet } from '../../../shared/ui/Sheet';
+import { DICE_MIN_LANDING_MS, DICE_ROLL_MS } from '../motion';
 import type { RoomVoiceControls } from '../../rooms/useRoomVoice';
 import { usePlayerSpeaking } from '../../rooms/voice-speaking-store';
 
 type ViewNode = React.ComponentRef<typeof View>;
+type PlayMode = 'Online' | 'Vs. Bots' | 'Pass & Play';
 type RoomControls = {
   userId: string;
   voice: RoomVoiceControls;
@@ -44,46 +46,26 @@ type RoomControls = {
   chatUnread?: number;
 };
 
-const Timer = memo(function Timer({ expires }: { expires: string }) {
-  const remaining = useCallback(
-    () => Math.max(0, Math.ceil((Date.parse(expires) - getServerNowMs()) / 1000)),
-    [expires],
-  );
-  const [seconds, setSeconds] = useState(remaining);
-  const [totalSeconds] = useState(() => Math.max(30, remaining()));
+const TURN_TIMEOUT_MS = 30_000;
+
+function useTurnCountdown(expires?: string | null) {
+  const deadline = expires ? Date.parse(expires) : NaN;
+  const [clock, setClock] = useState(() => ({ deadline, now: getServerNowMs() }));
+  if (expires && Number.isFinite(deadline) && clock.deadline !== deadline) {
+    setClock({ deadline, now: getServerNowMs() });
+  }
   useEffect(() => {
-    const id = setInterval(() => setSeconds(remaining()), 500);
+    if (!Number.isFinite(deadline)) return;
+    const id = setInterval(() => {
+      const now = getServerNowMs();
+      setClock({ deadline, now });
+      if (now >= deadline) clearInterval(id);
+    }, 250);
     return () => clearInterval(id);
-  }, [remaining]);
-  const arcPath = useMemo(() => {
-    const arc = Skia.PathBuilder.Make();
-    arc.addArc(
-      { x: 2, y: 2, width: 28, height: 28 },
-      -90,
-      Math.min(359.99, (seconds / totalSeconds) * 360),
-    );
-    return arc.detach();
-  }, [seconds, totalSeconds]);
-  return (
-    <View
-      accessibilityLabel={`${seconds} seconds remaining`}
-      style={{ width: 32, height: 32, justifyContent: 'center', alignItems: 'center' }}
-    >
-      <Canvas style={{ position: 'absolute', width: 32, height: 32 }}>
-        <Circle cx={16} cy={16} r={14} color="#aaa" style="stroke" strokeWidth={2} />
-        <Path
-          path={arcPath}
-          color={seconds <= 8 ? '#ff4458' : '#eab018'}
-          style="stroke"
-          strokeWidth={2.8}
-        />
-      </Canvas>
-      <Label mono size={10}>
-        {seconds}s
-      </Label>
-    </View>
-  );
-});
+  }, [deadline]);
+
+  return Number.isFinite(deadline) ? Math.max(0, deadline - clock.now) : null;
+}
 
 const Tray = memo(function Tray({
   player,
@@ -94,6 +76,7 @@ const Tray = memo(function Tray({
   lastRoll,
   ready,
   rolling,
+  landingMs,
   onRoll,
   snl,
   tokens,
@@ -101,6 +84,7 @@ const Tray = memo(function Tray({
   onDockRef,
   onDockLayout,
   roomControls,
+  onOpenVoice,
   upper,
   compact,
 }: {
@@ -112,6 +96,7 @@ const Tray = memo(function Tray({
   lastRoll?: LastDiceRoll | null;
   ready: boolean;
   rolling: boolean;
+  landingMs?: number;
   onRoll: () => void;
   snl: boolean;
   tokens: number;
@@ -119,11 +104,13 @@ const Tray = memo(function Tray({
   onDockRef: (color: PlayerColor, node: ViewNode | null) => void;
   onDockLayout: () => void;
   roomControls?: RoomControls;
+  onOpenVoice: (playerId: string) => void;
   upper: boolean;
   compact: boolean;
 }) {
   const t = useTheme();
   const speaking = usePlayerSpeaking(player?.id);
+  const remaining = useTurnCountdown(active ? expires : null);
   const [face, setFace] = useState(() =>
     lastRoll && player?.id === lastRoll.playerId
       ? { value: lastRoll.value, id: lastRoll.rollId }
@@ -142,127 +129,55 @@ const Tray = memo(function Tray({
   const homeCount = player.tokens.filter((token) => token.progress >= 56).length;
   const isRight = align === 'right';
 
+  const voice = roomControls?.voice;
+  const canOpenVoice = voice?.supported && roomControls?.userId !== player.id &&
+    !player.isBot && !voice.isBlocked(player.id);
+  const seconds = remaining === null ? null : Math.ceil(remaining / 1000);
+  const timerColor = seconds !== null && seconds <= 8 ? '#e04b51' : accent;
+  const cardDirection = isRight ? 'row-reverse' : 'row';
+
   const diceNode = (
-    <Dice
-      value={face.value}
-      rollId={face.id}
-      ready={false}
-      rolling={rolling}
-      color={player.color}
-      onPress={onRoll}
-      compact={compact}
-    />
+    <View pointerEvents={ready ? 'box-none' : 'none'}>
+      <Dice
+        value={face.value}
+        rollId={face.id}
+        ready={ready}
+        rolling={rolling}
+        landingMs={landingMs}
+        color={player.color}
+        onPress={onRoll}
+        compact={compact}
+      />
+    </View>
   );
 
   const infoNode = (
-    <View style={{ flex: 1, alignItems: isRight ? 'flex-end' : 'flex-start' }}>
-      <View
-        style={{
-          flexDirection: isRight ? 'row-reverse' : 'row',
-          alignItems: 'center',
-          gap: 5,
-          maxWidth: '100%',
-        }}
-      >
-        <Label
-          bold
-          size={compact ? 12 : 13}
-          numberOfLines={compact ? 2 : 1}
-          style={{ flexShrink: 1, textAlign: isRight ? 'right' : 'left' }}
-        >
-          {player.name}
+    <View pointerEvents="none" style={[styles.playerInfo, { alignItems: isRight ? 'flex-end' : 'flex-start' }]}>
+      <View style={[styles.playerNameRow, { flexDirection: cardDirection }]}>
+        <View style={[styles.playerColor, { backgroundColor: accent }]} />
+        <Label bold size={13} numberOfLines={1} style={styles.playerName}>{player.name}</Label>
+        {!!player.teamId && <Label mono size={9} color={t.soft}>T{player.teamId}</Label>}
+      </View>
+      <View style={[styles.playerMeta, { flexDirection: cardDirection }]}>
+        <Label mono size={10} color={t.soft} numberOfLines={1} style={styles.playerName}>
+          {snl ? `Sq ${snlSquare}/100` : `${homeCount}/${tokens} home`}
         </Label>
-        {player.teamId && (
-          <View
-            style={{
-              paddingHorizontal: 4,
-              paddingVertical: 1,
-              borderRadius: 4,
-              backgroundColor: t.muted,
-              borderWidth: 1,
-              borderColor: t.line,
-            }}
-          >
-            <Label mono size={9}>
-              T{player.teamId}
-            </Label>
+        {seconds !== null ? (
+          <View accessible accessibilityLabel={`${seconds} seconds remaining`}>
+            <Label mono bold size={10} color={seconds <= 8 ? t.danger : t.ink}>{seconds}s</Label>
           </View>
+        ) : (player.isBot || (presence && presence !== 'online')) && (
+          <Label size={9} color={t.soft} numberOfLines={1} style={styles.playerName}>
+            {player.isBot ? 'Bot' : presence}
+          </Label>
         )}
       </View>
-
-      {(player.isBot || presence || (active && expires)) && (
-        <View style={{ flexDirection: isRight ? 'row-reverse' : 'row', flexWrap: 'wrap', alignItems: 'center', gap: 3 }}>
-          {(player.isBot || presence) && (
-            <Label size={9} mono color={t.soft}>{player.isBot ? 'BOT' : presence}</Label>
-          )}
-          {active && expires && <Timer key={expires} expires={expires} />}
-        </View>
-      )}
-      {roomControls && <PlayerVoiceControls player={player} userId={roomControls.userId} voice={roomControls.voice} />}
-
-      {snl ? (
-        <View
-          style={{
-            flexDirection: isRight ? 'row-reverse' : 'row',
-            alignItems: 'center',
-            gap: 5,
-            marginTop: 3,
-            width: '100%',
-          }}
-        >
-          <Label mono size={10}>
-            Sq {snlSquare}/100
-          </Label>
-          <View
-            style={{
-              flex: 1,
-              maxWidth: 64,
-              height: 5,
-              borderRadius: 99,
-              backgroundColor: t.muted,
-              overflow: 'hidden',
-              borderWidth: 0.75,
-              borderColor: t.line,
-            }}
-          >
-            <View
-              style={{
-                width: `${Math.min(100, snlSquare)}%`,
-                height: '100%',
-                backgroundColor: accent,
-              }}
-            />
-          </View>
-        </View>
-      ) : (
-        <View
-          style={{
-            flexDirection: 'row',
-            gap: 4,
-            marginTop: 4,
-            justifyContent: isRight ? 'flex-end' : 'flex-start',
-          }}
-        >
-          {Array.from({ length: tokens }, (_, i) => (
-            <View
-              key={i}
-              style={{
-                width: 9,
-                height: 9,
-                borderWidth: 1.2,
-                borderColor: t.line,
-                borderRadius: 5,
-                backgroundColor: i < homeCount ? accent : t.muted,
-              }}
-            />
-          ))}
-        </View>
-      )}
     </View>
   );
 
   const dock = snl ? (
     <View
+      pointerEvents="none"
       ref={(node) => onDockRef(player.color, node)}
       onLayout={onDockLayout}
       collapsable={false}
@@ -290,30 +205,43 @@ const Tray = memo(function Tray({
 
   return (
     <View
-      style={{
-        flex: 1,
-        minHeight: 56,
-        borderRadius: 14,
-        borderWidth: 1.5,
-        borderColor: active || speaking ? accent : t.line,
-        boxShadow: '0px 3px 0 ' + (active || speaking ? accent : t.line),
-        backgroundColor: t.surface,
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: compact ? 5 : 8,
-        paddingVertical: compact ? 4 : 6,
-        gap: compact ? 4 : 7,
-        overflow: 'visible',
-        zIndex: active ? 20 : 10,
-      }}
+      style={[
+        styles.playerCard,
+        {
+          borderColor: active || speaking ? accent : t.line,
+          backgroundColor: active ? t.softGreen : t.surface,
+          paddingHorizontal: compact ? 5 : 8,
+          gap: compact ? 4 : 7,
+          zIndex: active ? 20 : 10,
+        },
+      ]}
     >
+      {canOpenVoice && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Voice controls for ${player.name}`}
+          accessibilityHint="Opens this player's microphone status and voice controls"
+          onPress={() => onOpenVoice(player.id)}
+          style={({ pressed }) => [styles.playerCardAction, pressed && { backgroundColor: t.muted }]}
+        />
+      )}
+      {remaining !== null && (
+        <View pointerEvents="none" style={[styles.timerTrack, { backgroundColor: t.line }]}>
+          <View testID="turn-timer-fill" style={{
+            height: '100%',
+            width: `${Math.min(100, (remaining / TURN_TIMEOUT_MS) * 100)}%`,
+            borderRadius: 2,
+            backgroundColor: timerColor,
+          }} />
+        </View>
+      )}
       {bubble && roomControls && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={'Message from ' + player.name + ': ' + bubble.text}
           onPress={roomControls.openChat}
           style={{
-            position: 'absolute', ...(upper ? { bottom: '100%' } : { top: '100%' }),
+            position: 'absolute', ...(upper ? { top: '100%' } : { bottom: '100%' }),
             ...(isRight ? { right: 4 } : { left: 4 }),
             maxWidth: '100%', zIndex: 30, paddingVertical: 5, paddingHorizontal: 8,
             backgroundColor: t.surface, borderWidth: 1.5, borderColor: accent, borderRadius: 10,
@@ -341,6 +269,8 @@ const Tray = memo(function Tray({
 
 export type TableProps = {
   game: GameState;
+  gameReceivedAt?: number;
+  mode: PlayMode;
   mine: boolean;
   perspective?: PlayerColor;
   onMove: (id: string) => void;
@@ -350,8 +280,8 @@ export type TableProps = {
   onBoardSettled?: (revision: number) => void;
   rematchLabel?: string;
   busy?: boolean;
-  extra?: React.ReactNode;
-  headerAction?: React.ReactNode;
+  roomNotices?: React.ReactNode;
+  hasRoomAlert?: boolean;
   notice?: string;
   presence?: Record<string, string>;
   roomControls?: RoomControls;
@@ -359,6 +289,8 @@ export type TableProps = {
 
 export function Table({
   game,
+  gameReceivedAt,
+  mode,
   mine,
   perspective = 'blue',
   onMove,
@@ -368,8 +300,8 @@ export function Table({
   onBoardSettled,
   rematchLabel = 'Play again',
   busy = false,
-  extra,
-  headerAction,
+  roomNotices,
+  hasRoomAlert = false,
   notice,
   presence = {},
   roomControls,
@@ -378,21 +310,24 @@ export function Table({
   const { width, height, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = height <= 670 || width <= 360;
-  // Reserve stable vertical budgets so transient banners, timers, or tray text never resize/recenter the board mid-match.
-  const reservedTrayHeight = compact ? 64 : 74;
-  const reservedFooterHeight = 114;
-  const reservedExtraHeight = extra ? 48 : 0;
+  // Fixed rows keep the board still when the countdown or voice state changes.
+  const reservedTrayHeight = Math.max(compact ? 54 : 60, Math.ceil(36 * fontScale) + 12);
+  const reservedFooterHeight = 96 + Math.max(insets.bottom, 10) + Math.max(0, fontScale - 1) * 24;
   const tableWidth = Math.max(8, Math.min(width - insets.left - insets.right - 16, 560));
-  const headerHeight = Math.max(46, 28 * fontScale) + (headerAction && width / fontScale < 285 ? 52 : 0);
-  const tableOverhead = 16 + headerHeight + 8 + reservedTrayHeight * 2 + 16;
-  // Keep the board playable on very short screens, where the table can scroll above the sticky footer.
-  const boardHeight =
-    height - insets.top - reservedFooterHeight - tableOverhead - reservedExtraHeight;
+  const headerHeight = stickyHeaderHeight(fontScale);
+  const tableOverhead = headerHeight + reservedTrayHeight * 2 + 28;
+  const boardHeight = height - insets.top - reservedFooterHeight - tableOverhead;
   const frameWidth = Math.floor(Math.min(tableWidth, Math.max(210, boardHeight)));
   const frameInset = 3.5;
   const size = Math.max(1, frameWidth - 2 * frameInset);
 
   const theme = useTheme();
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [voicePlayerId, setVoicePlayerId] = useState<string | null>(null);
+  const voicePlayer = game.players.find((player) => player.id === voicePlayerId);
+  const hasRemoteVoice = !!voicePlayer && roomControls?.voice.supported &&
+    !roomControls.voice.isBlocked(voicePlayer.id);
+  const peerMuted = voicePlayer ? !!roomControls?.voice.mutedPeers[voicePlayer.id] : false;
   const active = game.players[game.currentPlayerIndex];
   const finished = game.phase === 'finished';
   const snl = game.gameType === 'snakes_and_ladders';
@@ -432,19 +367,44 @@ export function Table({
     measureDocks();
   };
 
-  const [snapshot, setSnapshot] = useState({ game, before: game, docks });
+  const rollRequest = useRef<Promise<void> | null>(null);
+  const [pendingRoll, setPendingRoll] = useState<{
+    playerId: string;
+    previousRollId?: number;
+    startedAt: number;
+    settled: boolean;
+  } | null>(null);
+  const waitingForRoll = pendingRoll !== null && !pendingRoll.settled &&
+    pendingRoll.previousRollId === game.lastRoll?.rollId;
+
+  const [snapshot, setSnapshot] = useState({
+    game, before: game, docks, rollDelay: 0, previewedRoll: false,
+  });
   if (snapshot.game.id !== game.id || snapshot.game.revision !== game.revision) {
+    const incomingRoll = snapshot.game.id === game.id &&
+      snapshot.game.lastRoll?.rollId !== game.lastRoll?.rollId ? game.lastRoll : null;
+    const preview = incomingRoll && pendingRoll?.playerId === incomingRoll.playerId &&
+      pendingRoll.previousRollId === snapshot.game.lastRoll?.rollId ? pendingRoll : null;
+    // A local preview already spent part of the roll animation waiting for the server.
+    const previewMs = preview && gameReceivedAt !== undefined
+      ? Math.max(0, gameReceivedAt - preview.startedAt)
+      : 0;
     setSnapshot({
       game,
       before: snapshot.game.id === game.id ? snapshot.game : game,
       docks,
+      previewedRoll: preview !== null,
+      rollDelay: incomingRoll && !reduced
+        ? Math.max(DICE_MIN_LANDING_MS, DICE_ROLL_MS - previewMs)
+        : 0,
     });
   }
+  if (pendingRoll?.settled) setPendingRoll(null);
   const before = snapshot.before;
   const motion = useMemo(() => planBoardMotion(snapshot.before, snapshot.game, angle, snapshot.docks), [snapshot, angle]);
 
   const roll = before.lastRoll?.rollId !== game.lastRoll?.rollId ? game.lastRoll : null;
-  const rollDelay = roll ? (reduced ? 140 : DICE_SETTLE_MS) : 0;
+  const { rollDelay, previewedRoll } = snapshot;
   const snlMove =
     snl && game.lastSnlMove?.rollId !== before.lastSnlMove?.rollId ? game.lastSnlMove : null;
   const launching = snlMove && snlMove.from <= 0 && snlMove.steppedTo > 0 ? roll?.playerId : undefined;
@@ -479,9 +439,6 @@ export function Table({
   const settleMs = rollDelay + (reduced ? 0 : motion.duration);
   const [readyRevision, setReadyRevision] = useState(game.revision);
   const cooldown = game.revision !== readyRevision;
-  const rollRequest = useRef<Promise<void> | null>(null);
-  const [pendingRoll, setPendingRoll] = useState<{ playerId: string; rollId?: number } | null>(null);
-  const waitingForRoll = pendingRoll !== null && pendingRoll.rollId === game.lastRoll?.rollId;
 
   const cueAtLanding =
     advance && advance.after === 56
@@ -513,7 +470,7 @@ export function Table({
       else timers.push(setTimeout(() => feedback(cue, step), ms));
     };
     if (rollValue) {
-      if (!reduced) schedule('roll', 0);
+      if (!reduced && !previewedRoll) schedule('roll', 0);
       if (blockedRoll) schedule(blockedRoll, rollDelay);
       else if (rollValue === 6) schedule('six', rollDelay);
     }
@@ -534,6 +491,7 @@ export function Table({
     rollDelay,
     blockedRoll,
     reduced,
+    previewedRoll,
     hopStarts,
     glideCue,
     glideStart,
@@ -554,6 +512,7 @@ export function Table({
   }, [cooldown, game.revision, onBoardSettled]);
 
   const ready = mine && !busy && !cooldown && !waitingForRoll;
+  const canRoll = ready && game.phase === 'awaiting_roll';
   const legal = useMemo(
     () =>
       new Set(
@@ -564,15 +523,22 @@ export function Table({
     [ready, game, active.id],
   );
   const rollDice = () => {
-    if (!ready || game.phase !== 'awaiting_roll' || rollRequest.current) return;
+    if (!canRoll || rollRequest.current) return;
+    const startedAt = performance.now();
     feedback('click');
     const request = onRoll();
     if (!request) return;
+    if (!reduced) feedback('roll');
     rollRequest.current = request;
-    setPendingRoll({ playerId: active.id, rollId: game.lastRoll?.rollId });
+    setPendingRoll({
+      playerId: active.id,
+      previousRollId: game.lastRoll?.rollId,
+      startedAt,
+      settled: false,
+    });
     const clear = () => {
       rollRequest.current = null;
-      setPendingRoll(null);
+      setPendingRoll((pending) => pending && { ...pending, settled: true });
     };
     void request.then(clear, clear);
   };
@@ -587,14 +553,16 @@ export function Table({
         onDockRef={onDockRef}
         onDockLayout={measureDocks}
         roomControls={roomControls}
+        onOpenVoice={setVoicePlayerId}
         upper={upper}
         compact={compact}
         align={align}
         lastRoll={game.lastRoll}
         snl={snl}
         tokens={game.tokensToWin ?? 4}
-        ready={ready && game.phase === 'awaiting_roll'}
+        ready={canRoll && p?.id === active.id}
         rolling={waitingForRoll && p?.id === pendingRoll?.playerId}
+        landingMs={p?.id === roll?.playerId && roll ? rollDelay : undefined}
         onRoll={rollDice}
         active={!finished && p?.id === active.id}
         expires={game.turnExpiresAt}
@@ -603,16 +571,26 @@ export function Table({
     );
   };
   const winner = game.players.find((p) => p.id === game.winnerId);
-  const canRoll = !finished && ready && game.phase === 'awaiting_roll';
   const canMove = !finished && ready && game.phase === 'awaiting_move' && legal.size > 0;
 
+  const unread = roomControls?.chatUnread ?? 0;
   return (
     <Screen
-      title={gameName(game.gameType)}
-      titlePill
-      headerAction={headerAction}
       fullWidth
-      onBack={onLeave}
+      header={
+        <StickyHeader
+          testID="game-header"
+          title={gameName(game.gameType)}
+          subtitle={mode === 'Online' ? mode : `Offline · ${mode}`}
+          onBack={onLeave}
+          action={{
+            icon: 'bell',
+            label: unread ? `Match notifications, ${unread} unread messages` : 'Match notifications',
+            hasAlert: unread > 0 || hasRoomAlert || !!notice,
+            onPress: () => setNotificationsOpen(true),
+          }}
+        />
+      }
       footer={
         <GameFooterDock
           gameType={game.gameType ?? 'ludo'}
@@ -625,22 +603,19 @@ export function Table({
           finished={finished}
           busy={busy}
           rematchLabel={rematchLabel}
-          onRoll={rollDice}
           onRematch={onRematch}
           onLeave={onLeave}
           onOpenChat={roomControls?.openChat}
           chatUnread={roomControls?.chatUnread ?? 0}
           voiceSupported={!!roomControls?.voice.supported}
           micEnabled={!!roomControls?.voice.micOn}
+          micBusy={!!roomControls?.voice.micBusy}
           onToggleMic={roomControls?.voice.toggleMic}
+          speakerEnabled={!!roomControls?.voice.speakerOn}
+          onToggleSpeaker={roomControls?.voice.toggleSpeaker}
         />
       }
     >
-      {extra && (
-        <View style={{ width: tableWidth, alignSelf: 'center', minHeight: 20 }}>
-          {extra}
-        </View>
-      )}
       <View
         ref={stageRef}
         onLayout={measureDocks}
@@ -659,6 +634,7 @@ export function Table({
             flexDirection: 'row',
             gap: 7,
             width: tableWidth,
+            height: reservedTrayHeight,
             zIndex: 20,
             elevation: 20,
             overflow: 'visible',
@@ -670,6 +646,7 @@ export function Table({
 
         <View
           ref={boardRef}
+          testID="game-board-frame"
           onLayout={measureDocks}
           collapsable={false}
           style={{
@@ -679,14 +656,17 @@ export function Table({
             padding: 2,
             backgroundColor: theme.surface,
             borderRadius: 16,
-            borderWidth: 1.5,
+            borderWidth: 1,
             borderColor: theme.line,
-            boxShadow: '2.5px 2.5px 0 ' + (theme.dark ? '#05060a' : '#18181b'),
+            shadowColor: '#111315',
+            shadowOffset: { width: 0, height: 3 },
+            shadowOpacity: theme.dark ? 0.24 : 0.08,
+            shadowRadius: 10,
             justifyContent: 'center',
             alignItems: 'center',
             overflow: 'visible',
             zIndex: launching && cooldown && !holdingLaunch ? 21 : 5,
-            elevation: launching && cooldown && !holdingLaunch ? 21 : 2,
+            elevation: launching && cooldown && !holdingLaunch ? 21 : 3,
           }}
         >
           <Board
@@ -708,9 +688,13 @@ export function Table({
                 paddingVertical: 6,
                 borderRadius: 999,
                 backgroundColor: forest,
-                borderWidth: 2,
+                borderWidth: 1,
                 borderColor: forestLime,
-                boxShadow: '3px 3px 0 rgba(0,0,0,0.42)',
+                shadowColor: '#111315',
+                shadowOffset: { width: 0, height: 4 },
+                shadowOpacity: 0.22,
+                shadowRadius: 8,
+                elevation: 5,
                 zIndex: 40,
               }}
             >
@@ -727,6 +711,7 @@ export function Table({
             flexDirection: 'row',
             gap: 7,
             width: tableWidth,
+            height: reservedTrayHeight,
             zIndex: 20,
             elevation: 20,
             overflow: 'visible',
@@ -736,46 +721,108 @@ export function Table({
           {tray(corners.bottomRight, 'right', false)}
         </View>
 
-        {finished && !cooldown && (
-          <Modal transparent statusBarTranslucent animationType="fade" onRequestClose={onLeave}>
-            <View
-              accessibilityViewIsModal
-              style={{
-                flex: 1,
-                padding: 22,
-                backgroundColor: theme.overlay,
-                justifyContent: 'center',
-              }}
-            >
-              <Card>
-                {!reduced && (
-                  <LottieView
-                    autoPlay
-                    loop={false}
-                    source={require('../../../../assets/confetti.json')}
-                    style={{ position: 'absolute', width: '100%', height: 150 }}
+        <Dialog visible={finished && !cooldown} onClose={onLeave}>
+          {!reduced && (
+            <LottieView
+              autoPlay
+              loop={false}
+              source={require('../../../../assets/confetti.json')}
+              style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 140 }}
+            />
+          )}
+          <View style={{ alignItems: 'center', gap: 6 }}>
+            <PillBadge text="MATCH COMPLETE" />
+            <Label bold size={22} style={{ textAlign: 'center', letterSpacing: -0.4 }}>
+              🏆 {game.winnerTeamId ? 'Team ' + game.winnerTeamId : (winner?.name ?? 'Winner')} wins!
+            </Label>
+          </View>
+          <View style={{ gap: 8 }}>
+            {game.players
+              .filter((p) => p.finishRank != null)
+              .sort((a, b) => a.finishRank! - b.finishRank!)
+              .map((p) => (
+                <View
+                  key={p.id}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 10,
+                    paddingVertical: 8,
+                    paddingHorizontal: 12,
+                    borderRadius: 12,
+                    backgroundColor: theme.muted,
+                    borderWidth: 1,
+                    borderColor: theme.line,
+                  }}
+                >
+                  <Label mono bold size={13} color={theme.soft}>
+                    #{p.finishRank}
+                  </Label>
+                  <View
+                    style={{
+                      width: 10,
+                      height: 10,
+                      borderRadius: 5,
+                      backgroundColor: COLOR_HEX[p.color],
+                    }}
                   />
-                )}
-                <Label bold size={25}>
-                  🏆 {game.winnerTeamId ? 'Team ' + game.winnerTeamId : (winner?.name ?? 'Winner')}{' '}
-                  wins!
-                </Label>
-                {game.players
-                  .filter((p) => p.finishRank != null)
-                  .sort((a, b) => a.finishRank! - b.finishRank!)
-                  .map((p) => (
-                    <Label key={p.id}>
-                      #{p.finishRank} {p.name}
-                    </Label>
-                  ))}
-                <Btn title={rematchLabel} accent={lime} disabled={busy} onPress={onRematch} />
-                <Btn title="Leave table" onPress={onLeave} />
-              </Card>
-            </View>
-          </Modal>
-        )}
+                  <Label bold size={14.5} style={{ flex: 1 }} numberOfLines={1}>
+                    {p.name}
+                  </Label>
+                </View>
+              ))}
+          </View>
+          <View style={{ gap: 10 }}>
+            <Btn title={rematchLabel} variant="primary" size="large" disabled={busy} onPress={onRematch} />
+            <Btn title="Leave table" variant="secondary" onPress={onLeave} />
+          </View>
+        </Dialog>
       </View>
+      {notificationsOpen && (
+        <Sheet compact title="Match notifications" snapPoints={['48%']} onClose={() => setNotificationsOpen(false)}>
+          {roomNotices}
+          {!!notice && <Label size={14}>{notice}</Label>}
+          {!!roomControls?.chatUnread && (
+            <Btn title={`Open chat · ${roomControls.chatUnread} unread`} onPress={() => {
+              setNotificationsOpen(false);
+              roomControls.openChat();
+            }} />
+          )}
+          {!roomNotices && !notice && <Label size={14} color={theme.soft}>No match notifications yet.</Label>}
+        </Sheet>
+      )}
+      {hasRemoteVoice && voicePlayer && roomControls && (
+        <Sheet compact title={`${voicePlayer.name} · Voice`} snapPoints={['40%']} onClose={() => setVoicePlayerId(null)}>
+          <Label size={14} color={theme.soft}>
+            {roomControls.voice.remoteMic[voicePlayer.id] ? 'Microphone is on' : 'Microphone is off'}
+          </Label>
+          {!roomControls.voice.speakerOn && <Label size={13} color={theme.soft}>Room voice is muted.</Label>}
+          <Btn
+            title={peerMuted ? `Unmute ${voicePlayer.name}` : `Mute ${voicePlayer.name}`}
+            onPress={() => roomControls.voice.togglePeerMute(voicePlayer.id)}
+          />
+        </Sheet>
+      )}
     </Screen>
   );
 }
+const styles = StyleSheet.create({
+  playerCard: {
+    flex: 1,
+    minWidth: 0,
+    borderRadius: 14,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    boxShadow: '0px 2px 4px rgba(21, 37, 22, 0.11)',
+  },
+  playerCardAction: { position: 'absolute', inset: 0, borderRadius: 13 },
+  playerInfo: { flex: 1, minWidth: 0, gap: 3 },
+  playerNameRow: { maxWidth: '100%', alignItems: 'center', gap: 4 },
+  playerName: { flexShrink: 1 },
+  playerColor: { width: 6, height: 6, borderRadius: 3 },
+  playerMeta: { maxWidth: '100%', alignItems: 'center', gap: 5 },
+  timerTrack: { position: 'absolute', bottom: 0, height: 3, left: 9, right: 9, borderRadius: 2, overflow: 'hidden' },
+});
+
 export default Table;

@@ -1,20 +1,47 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { BackHandler, View, type ScrollViewProps } from 'react-native';
+import {
+  BackHandler,
+  Keyboard,
+  Platform,
+  useWindowDimensions,
+  View,
+  type ScrollViewProps,
+} from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import {
   BottomSheetModal,
   BottomSheetScrollView,
   BottomSheetBackdrop,
   type BottomSheetBackdropProps,
+  type BottomSheetBackgroundProps,
   type BottomSheetScrollViewMethods,
 } from '@gorhom/bottom-sheet';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Label } from './primitives';
-import { RaisedButton } from './RaisedButton';
+import { AmbientGreenGlow } from './AmbientGreenGlow';
+import { useKeyboardHeight } from './keyboard';
+import { IconButton, Label } from './primitives';
 import { row, useTheme } from './theme';
-import { minTouchSlop } from './tokens';
+import { RADIUS, SPACING } from './tokens';
 
-const DEFAULT_SNAP_POINTS = ['82%'];
-const CLOSE_HIT_SLOP = minTouchSlop(38);
+const HANDLE_HEIGHT = 24;
+
+function resolveHighestSnapHeight(
+  snaps: (string | number)[] | undefined,
+  availableHeight: number,
+): number {
+  if (!snaps?.length) return availableHeight;
+  let max = 0;
+  for (const snap of snaps) {
+    const value =
+      typeof snap === 'number'
+        ? snap
+        : snap.endsWith('%')
+          ? (parseFloat(snap) / 100) * availableHeight
+          : parseFloat(snap) || 0;
+    if (value > max) max = value;
+  }
+  return max > 0 ? max : availableHeight;
+}
 
 export function Sheet({
   title,
@@ -40,13 +67,54 @@ export function Sheet({
 }) {
   const t = useTheme(),
     insets = useSafeAreaInsets(),
+    { width: winWidth, height: winHeight } = useWindowDimensions(),
     ref = useRef<BottomSheetModal>(null);
   const opened = useRef(false);
   const closeRequested = useRef(false);
-  const resolvedSnaps = useMemo(() => snapPoints ?? DEFAULT_SNAP_POINTS, [snapPoints]);
+  const useDynamic = !snapPoints && !scrollProps;
+  const maxDynamicHeight = Math.round(winHeight * 0.88);
+  const resolvedSnaps = useMemo(() => snapPoints ?? (useDynamic ? undefined : ['82%']), [snapPoints, useDynamic]);
+  const isAndroid = Platform.OS === 'android';
+  const availableHeight = Math.max(0, winHeight - insets.top - HANDLE_HEIGHT);
+  const fixedSnapHeight = useMemo(
+    () => resolveHighestSnapHeight(resolvedSnaps, availableHeight),
+    [resolvedSnaps, availableHeight],
+  );
+  const keyboardHeight = useKeyboardHeight();
+  const measuredContentHeight = useSharedValue(0);
+
+  const sheetKeyboardStyle = useAnimatedStyle(() => {
+    if (!isAndroid) return {};
+    const kb = keyboardHeight.value;
+    if (kb <= 0) return { marginTop: 0 };
+    const effectiveHeight = useDynamic
+      ? measuredContentHeight.value > 0
+        ? Math.min(measuredContentHeight.value, maxDynamicHeight)
+        : maxDynamicHeight
+      : fixedSnapHeight;
+    const maxShift = Math.max(0, availableHeight - effectiveHeight);
+    const shift = Math.min(kb, maxShift);
+    return { marginTop: -shift };
+  }, [isAndroid, useDynamic, availableHeight, maxDynamicHeight, fixedSnapHeight]);
+
+  const contentKeyboardPaddingStyle = useAnimatedStyle(() => {
+    if (!isAndroid) return {};
+    const kb = keyboardHeight.value;
+    if (kb <= 0) return { paddingBottom: 0 };
+    const effectiveHeight = useDynamic
+      ? measuredContentHeight.value > 0
+        ? Math.min(measuredContentHeight.value, maxDynamicHeight)
+        : maxDynamicHeight
+      : fixedSnapHeight;
+    const maxShift = Math.max(0, availableHeight - effectiveHeight);
+    const shift = Math.min(kb, maxShift);
+    const overflow = Math.max(0, kb - shift - insets.bottom);
+    return { paddingBottom: overflow };
+  }, [isAndroid, useDynamic, availableHeight, maxDynamicHeight, fixedSnapHeight, insets.bottom]);
 
   const close = useCallback(() => {
     if (!dismissible) return;
+    Keyboard.dismiss();
     if (opened.current) ref.current?.dismiss();
     else closeRequested.current = true;
   }, [dismissible]);
@@ -66,62 +134,91 @@ export function Sheet({
         {...props}
         disappearsOnIndex={-1}
         appearsOnIndex={0}
-        opacity={t.dark ? 0.68 : 0.46}
+        opacity={t.dark ? 0.68 : 0.44}
         pressBehavior={dismissible ? 'close' : 'none'}
+        onPress={dismissible ? () => Keyboard.dismiss() : undefined}
       />
     ),
     [t.dark, dismissible],
   );
 
-  const backgroundStyle = useMemo(
-    () => ({
-      backgroundColor: t.bg,
-      borderTopLeftRadius: 28,
-      borderTopRightRadius: 28,
-    }),
-    [t.bg],
+  const backgroundComponent = useCallback(
+    ({ style }: BottomSheetBackgroundProps) => (
+      <View
+        pointerEvents="none"
+        style={[
+          style,
+          {
+            backgroundColor: t.surface,
+            borderTopLeftRadius: RADIUS.sheet,
+            borderTopRightRadius: RADIUS.sheet,
+            borderTopWidth: 1,
+            borderColor: t.dark ? 'rgba(184, 240, 62, 0.16)' : 'rgba(20, 24, 22, 0.06)',
+            overflow: 'hidden',
+          },
+        ]}
+      >
+        <AmbientGreenGlow width={winWidth} height={130} dark={t.dark} subtle />
+      </View>
+    ),
+    [t.surface, t.dark, winWidth],
   );
 
   const handleIndicatorStyle = useMemo(
     () => ({
-      backgroundColor: t.dark ? '#3d4c3f' : '#cbd7bc',
-      width: 42,
-      height: 4.5,
+      backgroundColor: t.line,
+      width: 40,
+      height: 4,
     }),
-    [t.dark],
+    [t.line],
   );
 
   const header = (
-    <View style={[row, { flexWrap: 'nowrap', gap: 12 }]}>
+    <View style={[row, { flexWrap: 'nowrap', gap: SPACING.md }]}>
       <Label
-        size={compact ? 20 : 24}
+        size={compact ? 20 : 22}
         bold
         accessibilityRole="header"
-        style={{ flex: 1, letterSpacing: -0.5 }}
+        style={{ flex: 1, letterSpacing: -0.4 }}
       >
         {title}
       </Label>
       {dismissible && (
-        <RaisedButton
+        <IconButton
           accessibilityLabel="Close"
-          hitSlop={CLOSE_HIT_SLOP}
-          fill={t.surface}
-          edge={t.line}
-          radius={19}
-          depth={1}
+          variant="muted"
+          size={36}
           onPress={close}
-          faceStyle={{
-            width: 38,
-            height: 38,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
         >
           <Label bold size={18} color={t.ink}>
             ×
           </Label>
-        </RaisedButton>
+        </IconButton>
       )}
+    </View>
+  );
+
+  const footerNode = footer && (
+    <View
+      style={{
+        backgroundColor: t.surface,
+        borderTopWidth: 1,
+        borderTopColor: t.divider,
+      }}
+    >
+      <View
+        style={{
+          paddingHorizontal: SPACING.xl,
+          paddingTop: compact ? SPACING.md : SPACING.lg,
+          paddingBottom: Math.max(insets.bottom, SPACING.md) + (compact ? 4 : 8),
+          gap: SPACING.sm,
+          width: '100%',
+          maxWidth: 620,
+          alignSelf: 'center',
+        }}
+      >
+        {footer}
+      </View>
     </View>
   );
 
@@ -129,8 +226,14 @@ export function Sheet({
     <BottomSheetModal
       ref={ref}
       snapPoints={resolvedSnaps}
-      enableDynamicSizing={false}
+      enableDynamicSizing={useDynamic}
+      maxDynamicContentSize={maxDynamicHeight}
+      topInset={insets.top}
       enablePanDownToClose={dismissible}
+      enableBlurKeyboardOnGesture
+      onAnimate={(_, toIndex) => {
+        if (toIndex < 0) Keyboard.dismiss();
+      }}
       onChange={(index) => {
         opened.current = index >= 0;
         if (opened.current && closeRequested.current) {
@@ -143,63 +246,74 @@ export function Sheet({
       keyboardBehavior="interactive"
       keyboardBlurBehavior="restore"
       android_keyboardInputMode="adjustResize"
-      backgroundStyle={backgroundStyle}
+      style={sheetKeyboardStyle}
+      backgroundComponent={backgroundComponent}
       handleIndicatorStyle={handleIndicatorStyle}
     >
-      <View accessibilityViewIsModal style={{ flex: 1 }}>
-        {compact && (
-          <View
-            style={{
-              width: '100%',
-              maxWidth: 620,
-              alignSelf: 'center',
-              paddingHorizontal: 16,
-              paddingBottom: 6,
-            }}
-          >
-            {header}
-          </View>
-        )}
+      {useDynamic ? (
         <BottomSheetScrollView
-          {...scrollProps}
+          accessibilityViewIsModal
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{
-            gap: compact ? 10 : 16,
-            paddingHorizontal: compact ? 16 : 18,
-            paddingTop: compact ? 6 : 10,
-            paddingBottom: footer ? (compact ? 12 : 18) : insets.bottom + 28,
-            width: '100%',
-            maxWidth: 620,
-            alignSelf: 'center',
-          }}
+          bounces={false}
+          style={contentKeyboardPaddingStyle}
+          contentContainerStyle={{ width: '100%' }}
         >
-          {!compact && header}
-          {children}
-        </BottomSheetScrollView>
-        {footer && (
           <View
-            style={{
-              backgroundColor: t.bg,
-              borderTopWidth: 1,
-              borderTopColor: t.divider,
+            onLayout={(e) => {
+              measuredContentHeight.value = e.nativeEvent.layout.height;
             }}
           >
             <View
               style={{
-                paddingHorizontal: 16,
-                paddingTop: compact ? 10 : 14,
-                paddingBottom: insets.bottom + (compact ? 10 : 14),
-                gap: compact ? 6 : 8,
                 width: '100%',
                 maxWidth: 620,
                 alignSelf: 'center',
+                paddingHorizontal: SPACING.xl,
+                paddingTop: SPACING.xs,
+                paddingBottom: footer ? SPACING.md : Math.max(insets.bottom, SPACING.lg) + SPACING.sm,
+                gap: compact ? SPACING.md : SPACING.lg,
               }}
             >
-              {footer}
+              {header}
+              {children}
             </View>
+            {footerNode}
           </View>
-        )}
-      </View>
+        </BottomSheetScrollView>
+      ) : (
+        <Animated.View accessibilityViewIsModal style={[{ flex: 1 }, contentKeyboardPaddingStyle]}>
+          {compact && (
+            <View
+              style={{
+                width: '100%',
+                maxWidth: 620,
+                alignSelf: 'center',
+                paddingHorizontal: SPACING.xl,
+                paddingBottom: SPACING.sm,
+              }}
+            >
+              {header}
+            </View>
+          )}
+          <BottomSheetScrollView
+            {...scrollProps}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              gap: compact ? SPACING.md : SPACING.lg,
+              paddingHorizontal: SPACING.xl,
+              paddingTop: compact ? SPACING.xs : SPACING.sm,
+              paddingBottom: footer ? SPACING.md : insets.bottom + 28,
+              width: '100%',
+              maxWidth: 620,
+              alignSelf: 'center',
+            }}
+          >
+            {!compact && header}
+            {children}
+          </BottomSheetScrollView>
+          {footerNode}
+        </Animated.View>
+      )}
     </BottomSheetModal>
   );
 }

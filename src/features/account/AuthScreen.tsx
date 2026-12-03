@@ -5,18 +5,27 @@ import { ApiError } from '../../shared/network/transport';
 import { getLegalLinks } from '../../shared/app-config/legal';
 import { useAccount } from './account-store';
 import { Screen } from '../../shared/ui/Screen';
-import { Card, Label, Btn } from '../../shared/ui/primitives';
-import { Field, Choices, type FieldHandle } from '../../shared/ui/fields';
+import { Card, Label, Btn, SegmentedControl } from '../../shared/ui/primitives';
+import { Field, type FieldHandle } from '../../shared/ui/fields';
 import { ErrorState, Skeleton, StatusBanner } from '../../shared/ui/FeedbackStates';
-import { lime, row, useTheme } from '../../shared/ui/theme';
+import { row, useTheme } from '../../shared/ui/theme';
+import { SPACING } from '../../shared/ui/tokens';
 import { useAction } from '../../shared/hooks/useAction';
 
 const titles = {
-  login: 'Sign in to Play Online',
-  register: 'Create Account',
-  verify: 'Verify Email',
-  forgot: 'Forgot Password',
-  reset: 'Reset Password',
+  login: 'Sign in',
+  register: 'Create account',
+  verify: 'Verify email',
+  forgot: 'Forgot password',
+  reset: 'Reset password',
+};
+
+const subtitles: Record<keyof typeof titles, string> = {
+  login: 'Welcome back. Sign in to play with friends.',
+  register: 'Create an account for online rooms and friends.',
+  verify: 'Enter the 6-digit verification code sent to your email.',
+  forgot: 'Enter your email and we will send a reset code.',
+  reset: 'Enter the 6-digit code and choose a new password.',
 };
 
 export function AuthScreen({ onSuccess }: { onSuccess?: () => void }) {
@@ -124,21 +133,27 @@ export function AuthScreen({ onSuccess }: { onSuccess?: () => void }) {
   }
 
   return (
-    <Screen title={titles[mode]} center>
-      <Card>
-        {(mode === 'register' || mode === 'login') && (
-          <Choices
-            title="Account"
-            values={['login', 'register'] as const}
-            value={mode}
-            onPick={switchTo}
-            format={(v) => (v === 'login' ? 'Sign in' : 'Register')}
-          />
-        )}
+    <Screen title={titles[mode]}>
+      <Label size={14} color={t.soft} style={{ marginTop: -SPACING.sm }}>
+        {subtitles[mode]}
+      </Label>
+
+      {(mode === 'register' || mode === 'login') && (
+        <SegmentedControl
+          accessibilityLabel="Account mode"
+          values={['login', 'register'] as const}
+          value={mode}
+          onChange={switchTo}
+          format={(v) => (v === 'login' ? 'Sign in' : 'Create account')}
+        />
+      )}
+
+      <Card style={{ gap: SPACING.lg }}>
         {mode === 'register' && (
           <>
             <Field
               title="Name"
+              placeholder="Your name"
               maxLength={40}
               autoCapitalize="words"
               autoComplete="name"
@@ -152,6 +167,7 @@ export function AuthScreen({ onSuccess }: { onSuccess?: () => void }) {
             <Field
               ref={usernameRef}
               title="Username (optional)"
+              placeholder="player_handle"
               maxLength={20}
               autoComplete="username"
               textContentType="username"
@@ -169,15 +185,18 @@ export function AuthScreen({ onSuccess }: { onSuccess?: () => void }) {
                 size={13}
                 color={availability.includes('available') ? t.softGreenInk : t.danger}
                 accessibilityLiveRegion="polite"
+                style={{ marginTop: -SPACING.sm }}
               >
                 {availability}
               </Label>
             )}
           </>
         )}
+
         <Field
           ref={emailRef}
           title="Email"
+          placeholder="you@example.com"
           keyboardType="email-address"
           autoComplete="email"
           textContentType="emailAddress"
@@ -191,10 +210,12 @@ export function AuthScreen({ onSuccess }: { onSuccess?: () => void }) {
           value={email}
           onChangeText={setEmail}
         />
+
         {(mode === 'verify' || mode === 'reset') && (
           <Field
             ref={codeRef}
             title="6-digit email code"
+            placeholder="000000"
             keyboardType="number-pad"
             autoComplete="one-time-code"
             textContentType="oneTimeCode"
@@ -207,12 +228,20 @@ export function AuthScreen({ onSuccess }: { onSuccess?: () => void }) {
             maxLength={6}
             value={code}
             onChangeText={(s) => setCode(s.replace(/\D/g, ''))}
+            style={{
+              fontFamily: 'JetBrainsMono_600SemiBold',
+              letterSpacing: 6,
+              textAlign: 'center',
+              fontSize: 20,
+            }}
           />
         )}
+
         {['login', 'register', 'reset'].includes(mode) && (
           <Field
             ref={passwordRef}
             title={mode === 'reset' ? 'New password' : 'Password'}
+            placeholder="••••••••"
             secureTextEntry
             autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
             textContentType={mode === 'login' ? 'password' : 'newPassword'}
@@ -223,54 +252,69 @@ export function AuthScreen({ onSuccess }: { onSuccess?: () => void }) {
             onChangeText={setPassword}
           />
         )}
+
         {!!info && <StatusBanner tone="success" message={info} />}
         {!!a.message && <ErrorState message={a.message} />}
-        <Btn
-          accent={lime}
-          loading={a.busy}
-          title={a.busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : titles[mode]}
-          disabled={a.busy}
-          onPress={() => a.run(submit)}
-        />
-        {mode === 'login' && <Btn title="Forgot password?" onPress={() => switchTo('forgot')} />}
-        {mode === 'verify' && (
+
+        <View style={{ gap: SPACING.sm }}>
           <Btn
-            title={wait ? 'Resend in ' + wait + 's' : 'Resend code'}
-            disabled={a.busy || wait > 0}
-            onPress={() =>
-              a.run(async () => {
-                const r = await authApi.resendVerification(email.trim());
-                setInfo(r.message);
-                setWait(30);
-              })
-            }
+            variant="primary"
+            size="large"
+            loading={a.busy}
+            title={a.busy ? 'Please wait…' : titles[mode]}
+            disabled={a.busy}
+            onPress={() => a.run(submit)}
           />
-        )}
-        {!['login', 'register'].includes(mode) && (
-          <Btn title="Back to sign in" onPress={() => switchTo('login')} />
-        )}
-        {(mode === 'login' || mode === 'register') && (
-          <View style={{ gap: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: t.divider }}>
-            <Label size={12.5} color={t.soft}>
-              {mode === 'register'
-                ? 'By creating an account, you confirm you are at least 13 years old and agree to our Terms of Service and Privacy Policy.'
-                : 'Review how Dicey handles your account data:'}
-            </Label>
-            <View style={row}>
-              <Btn
-                compact
-                title="Privacy policy"
-                onPress={() => a.run(() => Linking.openURL(privacyUrl))}
-              />
-              <Btn
-                compact
-                title="Terms of service"
-                onPress={() => a.run(() => Linking.openURL(termsUrl))}
-              />
-            </View>
-          </View>
-        )}
+          {mode === 'login' && (
+            <Btn
+              variant="ghost"
+              title="Forgot password?"
+              onPress={() => switchTo('forgot')}
+            />
+          )}
+          {mode === 'verify' && (
+            <Btn
+              variant="secondary"
+              title={wait ? 'Resend in ' + wait + 's' : 'Resend code'}
+              disabled={a.busy || wait > 0}
+              onPress={() =>
+                a.run(async () => {
+                  const r = await authApi.resendVerification(email.trim());
+                  setInfo(r.message);
+                  setWait(30);
+                })
+              }
+            />
+          )}
+          {!['login', 'register'].includes(mode) && (
+            <Btn variant="ghost" title="Back to sign in" onPress={() => switchTo('login')} />
+          )}
+        </View>
       </Card>
+
+      {(mode === 'login' || mode === 'register') && (
+        <View style={{ gap: SPACING.sm, paddingHorizontal: SPACING.xs }}>
+          <Label size={12.5} color={t.soft} style={{ lineHeight: 18 }}>
+            {mode === 'register'
+              ? 'By creating an account, you confirm you are at least 13 years old and agree to our Terms of Service and Privacy Policy.'
+              : 'Review how Dicey handles your account data:'}
+          </Label>
+          <View style={row}>
+            <Btn
+              variant="ghost"
+              size="small"
+              title="Privacy policy"
+              onPress={() => a.run(() => Linking.openURL(privacyUrl))}
+            />
+            <Btn
+              variant="ghost"
+              size="small"
+              title="Terms of service"
+              onPress={() => a.run(() => Linking.openURL(termsUrl))}
+            />
+          </View>
+        </View>
+      )}
     </Screen>
   );
 }
@@ -284,7 +328,7 @@ export function SignedIn({ children }: { children: React.ReactNode }) {
         <Card>
           <Skeleton width="45%" height={20} />
           <Skeleton width="85%" height={14} />
-          <Skeleton width="100%" height={46} radius={14} />
+          <Skeleton width="100%" height={48} radius={14} />
         </Card>
       </Screen>
     );

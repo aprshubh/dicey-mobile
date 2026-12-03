@@ -30,7 +30,6 @@ const ChatBubble = memo(function ChatBubble({
 }) {
   const theme = useTheme();
   const time = new Date(message.createdAt);
-  const ownBg = theme.dark ? '#233118' : '#eefcc7';
 
   return (
     <View
@@ -38,13 +37,13 @@ const ChatBubble = memo(function ChatBubble({
         alignSelf: mine ? 'flex-end' : 'flex-start',
         maxWidth: '88%',
         marginTop: grouped ? -5 : 0,
-        paddingVertical: 5,
-        paddingHorizontal: 10,
-        borderRadius: 12,
+        paddingVertical: 6,
+        paddingHorizontal: 12,
+        borderRadius: 14,
         borderWidth: 1,
-        borderColor: mine ? (theme.dark ? '#4d6b26' : '#9ac022') : theme.divider,
-        backgroundColor: mine ? ownBg : theme.surface,
-        gap: 1,
+        borderColor: mine ? theme.softGreenBorder : theme.line,
+        backgroundColor: mine ? theme.softGreen : theme.surface,
+        gap: 2,
       }}
     >
       {!mine && !grouped && (

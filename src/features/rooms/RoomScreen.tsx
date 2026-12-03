@@ -15,9 +15,12 @@ import { gameName } from '../game/game-name';
 import { useAccount } from '../account/account-store';
 import { refreshFriends } from '../friends/refresh-friends';
 import { Sheet } from '../../shared/ui/Sheet';
-import { Btn, Label } from '../../shared/ui/primitives';
+import { AvatarCircle, Btn, Card, Label, PillBadge } from '../../shared/ui/primitives';
 import { ErrorState, SkeletonListRow, StatusBanner } from '../../shared/ui/FeedbackStates';
 import { Screen } from '../../shared/ui/Screen';
+import { StickyHeader } from '../../shared/ui/StickyHeader';
+import { StickyFooterShell } from '../../shared/ui/StickyFooterShell';
+import { FooterActionRow, type FooterAction } from '../../shared/ui/FooterActionRow';
 import { lime, row, useTheme } from '../../shared/ui/theme';
 import { useAction } from '../../shared/hooks/useAction';
 import { Table } from '../game/table/Table';
@@ -102,18 +105,20 @@ const InviteFriendsSheet = memo(function InviteFriendsSheet({
 function Room({ id }: { id: string }) {
   const t = useTheme();
   const userId = useAccount((s) => s.user!.id),
-    [room, setRoom] = useState<RoomDocument | null>(null),
+    [roomSnapshot, setRoomSnapshot] = useState<{ room: RoomDocument; receivedAt: number } | null>(null),
     [roomUnavailable, setRoomUnavailable] = useState(false),
     [status, setStatus] = useState(realtimeClient.getConnectionStatus()),
     [roomSubscribed, setRoomSubscribed] = useState(() => realtimeClient.isSubscribedTo(id)),
     [latency, setLatency] = useState<number | null>(null),
     [presence, setPresence] = useState<Record<string, string>>({}),
+    [notificationsOpen, setNotificationsOpen] = useState(false),
     [inviting, setInviting] = useState(false),
     [loadingFriends, setLoadingFriends] = useState(false),
     [sent, setSent] = useState<string[]>([]),
     [settledRevision, setSettledRevision] = useState<number>(),
     a = useAction(),
     inviteAction = useAction();
+  const room = roomSnapshot?.room ?? null;
   const { run: runAction, setMessage } = a,
     alive = useRef(true),
     unavailable = useRef(false),
@@ -124,8 +129,11 @@ function Room({ id }: { id: string }) {
   const apply = useCallback(
     (update: RoomDocument) => {
       if (alive.current && !unavailable.current && update.id === id) {
+        const receivedAt = performance.now();
         rememberRoom(userId, id);
-        setRoom((old) => (old && old.revision >= update.revision ? old : update));
+        setRoomSnapshot((old) => old && old.room.revision >= update.revision
+          ? old
+          : { room: update, receivedAt });
       }
     },
     [id, userId],
@@ -143,7 +151,7 @@ function Room({ id }: { id: string }) {
         unavailable.current = true;
         rememberRoom(userId, null);
         realtimeClient.unsubscribe(id);
-        setRoom(null);
+        setRoomSnapshot(null);
         setRoomUnavailable(true);
         setMessage('This room is no longer available.');
         return;
@@ -366,9 +374,6 @@ function Room({ id }: { id: string }) {
       />
     </View>
   );
-  const chatButton = chat.enabled && (
-    <Btn compact title={`Chat${chat.unread ? ` (${chat.unread})` : ''}`} onPress={chat.openChat} />
-  );
   const voiceNotice = (
     <>
       {!!voice.error && chat.enabled && <View accessibilityRole="alert"><Label size={13}>{voice.error}</Label></View>}
@@ -403,10 +408,26 @@ function Room({ id }: { id: string }) {
         : undefined,
     [chat.enabled, userId, voice, chat.bubbles, chat.openChat, chat.unread],
   );
+  const roomNotices = (
+    <View style={{ gap: 6 }}>
+      <Label size={13} color={t.soft}>{connection}</Label>
+      {reconnectBanner}
+      {voiceNotice}
+    </View>
+  );
 
   if (!room)
     return (
-      <Screen title="Room">
+      <Screen
+        header={<StickyHeader title="Room" onBack={returnToLobby} />}
+        footer={
+          <StickyFooterShell testID="room-footer">
+            {roomUnavailable
+              ? <Btn compact title="Return to lobby" accent={lime} onPress={returnToLobby} />
+              : <Btn compact title="Retry" accent={lime} disabled={a.busy} onPress={() => a.run(refresh)} />}
+          </StickyFooterShell>
+        }
+      >
         {a.message ? (
           <ErrorState message={a.message} />
         ) : (
@@ -416,9 +437,6 @@ function Room({ id }: { id: string }) {
             <SkeletonListRow />
           </View>
         )}
-        {roomUnavailable
-          ? <Btn title="Return to lobby" onPress={returnToLobby} />
-          : <Btn title="Retry" onPress={() => a.run(refresh)} />}
         {leaveDialog}
       </Screen>
     );
@@ -431,18 +449,15 @@ function Room({ id }: { id: string }) {
         <Table
           key={game.id}
           game={game}
+          gameReceivedAt={roomSnapshot?.receivedAt}
+          mode="Online"
           perspective={me?.color}
           mine={game.players[game.currentPlayerIndex].id === userId}
           presence={presence}
           roomControls={tableRoomControls}
           busy={a.busy || !!(voted && game.phase === 'finished')}
-          extra={
-            <View style={{ gap: 4 }}>
-              <Label mono size={11} color={t.soft}>{connection.toUpperCase()}</Label>
-              {reconnectBanner}
-              {voiceNotice}
-            </View>
-          }
+          hasRoomAlert={!roomReady || !!voice.error}
+          roomNotices={roomNotices}
           notice={a.message}
           onRoll={handleRoll}
           onMove={handleMove}
@@ -462,101 +477,135 @@ function Room({ id }: { id: string }) {
       </>
     );
   }
+  const roomActions: FooterAction[] = [
+    {
+      key: 'copy', label: 'Copy', icon: 'copy', accessibilityLabel: 'Copy code', disabled: a.busy,
+      onPress: () => a.run(async () => {
+        await Clipboard.setStringAsync(room.code);
+        a.setMessage('Room code copied.');
+      }),
+    },
+    {
+      key: 'share', label: 'Share', icon: 'share', disabled: a.busy,
+      onPress: () => a.run(async () => {
+        await Share.share({
+          message: `Join my Dicey ${gameName(room.gameType)} room! Code ${room.code}\n${origin}/join/${room.code}`,
+        });
+      }),
+    },
+    {
+      key: 'invite', label: 'Invite', icon: 'friends', accessibilityLabel: 'Invite friends',
+      disabled: room.players.length >= room.maxPlayers, onPress: openInvites,
+    },
+  ];
+  if (chat.enabled) {
+    roomActions.push({
+      key: 'chat', label: 'Chat', icon: 'chat', active: chat.unread > 0, badge: chat.unread, onPress: chat.openChat,
+    });
+  }
+  roomActions.push({ key: 'leave', label: 'Leave', icon: 'close', accessibilityLabel: 'Leave room', onPress: leave });
+
   return (
     <>
-      <Screen title="Waiting room" headerAction={chatButton} onBack={leave}>
-        <View style={{ gap: 6 }}>
-          <View style={row}>
-            <Label mono size={24} style={{ letterSpacing: 2 }}>{room.code}</Label>
-            <View style={{ flex: 1, minWidth: 100 }}>
-              <Label size={13} color={t.soft}>
-                {gameName(room.gameType)} · {room.isPrivate ? 'Private' : 'Public'}
+      <Screen
+        header={
+          <StickyHeader
+            testID="waiting-room-header"
+            title="Waiting room"
+            subtitle={gameName(room.gameType)}
+            onBack={leave}
+            action={{
+              icon: 'bell',
+              label: chat.unread ? `Room notifications, ${chat.unread} unread messages` : 'Room notifications',
+              hasAlert: chat.unread > 0 || !roomReady || !!voice.error || !!a.message,
+              onPress: () => setNotificationsOpen(true),
+            }}
+          />
+        }
+        footer={
+          <StickyFooterShell testID="waiting-room-footer">
+            {!!a.message && <Label size={13} accessibilityLiveRegion="polite">{a.message}</Label>}
+            {room.ownerId === userId ? (
+              <Btn
+                compact
+                title="Start game"
+                accent={lime}
+                disabled={a.busy || room.players.length < (room.teamMode ? 4 : 2)}
+                onPress={() => action(() => roomsApi.startRoom(id))}
+              />
+            ) : (
+              <View style={[styles.waitingStatus, { backgroundColor: t.muted, borderColor: t.line }]}>
+                <Label bold size={13} color={t.ink} style={{ textAlign: 'center' }}>
+                  Waiting for the host to start…
+                </Label>
+              </View>
+            )}
+            <FooterActionRow actions={roomActions} />
+          </StickyFooterShell>
+        }
+      >
+        <Card>
+          <View style={[row, { justifyContent: 'space-between', flexWrap: 'nowrap' }]}>
+            <View style={{ gap: 2 }}>
+              <Label size={12} bold color={t.soft}>ROOM CODE</Label>
+              <Label mono size={24} style={{ letterSpacing: 2 }}>{room.code}</Label>
+            </View>
+            <View style={{ alignItems: 'flex-end', gap: 4 }}>
+              <PillBadge text={room.isPrivate ? 'Private' : 'Public'} />
+              <Label size={12} color={t.soft} style={{ textTransform: 'capitalize' }}>
+                {gameName(room.gameType)} · {connection}
               </Label>
-              <Label size={12} color={t.soft} style={{ textTransform: 'capitalize' }}>{connection}</Label>
             </View>
           </View>
-          <View style={row}>
-            <Btn
-              compact
-              title="Copy"
-              label="Copy code"
-              onPress={() =>
-                a.run(async () => {
-                  await Clipboard.setStringAsync(room.code);
-                  a.setMessage('Room code copied.');
-                })
-              }
-            />
-            <Btn
-              compact
-              title="Share"
-              onPress={() =>
-                a.run(async () => {
-                  await Share.share({
-                    message:
-                      'Join my Dicey ' +
-                      gameName(room.gameType) +
-                      ' room! Code ' +
-                      room.code +
-                      '\n' +
-                      origin +
-                      '/join/' +
-                      room.code,
-                  });
-                })
-              }
-            />
-            <Btn
-              compact
-              title="Invite"
-              label="Invite friends"
-              disabled={room.players.length >= room.maxPlayers}
-              onPress={openInvites}
-            />
-          </View>
-        </View>
+        </Card>
         {reconnectBanner}
         {voiceNotice}
-        <View>
-          <Label bold size={18} accessibilityRole="header" style={{ marginBottom: 4 }}>
-            Players · {room.players.length}/{room.maxPlayers}
-          </Label>
-          {room.players.map((player) => (
-            <View key={player.id} style={[styles.player, { borderTopColor: t.divider }]}>
-              <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: COLOR_HEX[player.color] }} />
-              <View style={{ flex: 1 }}>
-                <Label bold>{player.name}</Label>
-                {(player.id === room.ownerId || !!presence[player.id]) && (
-                  <Label size={12} color={t.soft}>
-                    {[player.id === room.ownerId ? 'Host' : '', presence[player.id]].filter(Boolean).join(' · ')}
+        <Card style={{ gap: 6 }}>
+          <View style={[row, { justifyContent: 'space-between' }]}>
+            <Label bold size={17} accessibilityRole="header">
+              Players
+            </Label>
+            <PillBadge text={`${room.players.length}/${room.maxPlayers}`} />
+          </View>
+          {room.players.map((player, idx) => (
+            <View
+              key={player.id}
+              style={[
+                styles.player,
+                { borderTopColor: t.divider, borderTopWidth: idx === 0 ? 0 : 1 },
+              ]}
+            >
+              <AvatarCircle name={player.name} size={36} color={COLOR_HEX[player.color]} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <View style={[row, { gap: 6, flexWrap: 'nowrap' }]}>
+                  <Label bold size={15} numberOfLines={1} style={{ flexShrink: 1 }}>{player.name}</Label>
+                  {player.id === room.ownerId && <PillBadge text="Host" />}
+                </View>
+                {!!presence[player.id] && (
+                  <Label size={12} color={t.soft} style={{ textTransform: 'capitalize' }}>
+                    {presence[player.id]}
                   </Label>
                 )}
               </View>
               {chat.enabled && <PlayerVoiceControls player={player} userId={userId} voice={voice} />}
             </View>
           ))}
-        </View>
-        {!!a.message && <Label accessibilityLiveRegion="polite">{a.message}</Label>}
-        <View style={row}>
-          {room.ownerId === userId ? (
-            <Btn
-              title="Start game"
-              accent={lime}
-              disabled={a.busy || room.players.length < (room.teamMode ? 4 : 2)}
-              onPress={() => action(() => roomsApi.startRoom(id))}
-            />
-          ) : (
-            <Label size={13} color={t.soft} style={{ flex: 1 }}>Waiting for the host to start…</Label>
-          )}
-          <Btn title="Leave room" onPress={leave} />
-        </View>
+        </Card>
       </Screen>
+      {notificationsOpen && (
+        <Sheet compact title="Room notifications" snapPoints={['48%']} onClose={() => setNotificationsOpen(false)}>
+          {roomNotices}
+          {!!a.message && <Label size={13}>{a.message}</Label>}
+          {chat.unread > 0 && <Label size={13}>{chat.unread} unread {chat.unread === 1 ? 'message' : 'messages'} in room chat</Label>}
+        </Sheet>
+      )}
       {overlays}
       {leaveDialog}
     </>
   );
 }
 const styles = StyleSheet.create({
+  waitingStatus: { minHeight: 38, justifyContent: 'center', padding: 8, borderRadius: 13, borderWidth: 1 },
   player: {
     flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44,
     borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: 4,

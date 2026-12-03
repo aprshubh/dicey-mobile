@@ -69,7 +69,11 @@ export function Session() {
   useEffect(() => {
     setTelemetryUser(userId ? { id: userId } : null);
     if (!userId || onlineBlocked) return;
-    const refresh = () => void refreshFriends().catch(() => undefined);
+    let lastRefreshAt = Date.now();
+    const refresh = () => {
+      lastRefreshAt = Date.now();
+      void refreshFriends().catch(() => undefined);
+    };
     refresh();
     let connected = false;
     const off = realtimeClient.addListener((e) => {
@@ -94,9 +98,12 @@ export function Session() {
       }
       previousState = s;
     });
+    // Poll every 30s when disconnected as a fallback; back off to 120s when socket is healthy.
     const poll = setInterval(() => {
-      if (AppState.currentState === 'active') refresh();
-    }, 30000);
+      if (AppState.currentState !== 'active') return;
+      const interval = connected ? 120_000 : 30_000;
+      if (Date.now() - lastRefreshAt >= interval) refresh();
+    }, 30_000);
     let network: string | undefined;
     const net = NetInfo.addEventListener((s) => {
       const next = s.isConnected ? s.type : 'offline';

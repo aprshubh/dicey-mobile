@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import {
   ActivityIndicator,
+  Pressable,
+  StyleSheet,
   Text,
   View,
   type StyleProp,
@@ -9,14 +11,19 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { RaisedButton, type HapticKind } from './RaisedButton';
-import { forest, forestLime, ink, lime, limeBorder, useTheme } from './theme';
-import { minTouchSlop } from './tokens';
+import { hapticSelect } from './haptics';
+import { ink, lime, limeBorder, useTheme } from './theme';
+import { BUTTON_HEIGHT, minTouchSlop, RADIUS, SPACING } from './tokens';
 
-const COMPACT_HIT_SLOP = minTouchSlop(42, 38);
+const COMPACT_HIT_SLOP = minTouchSlop(44, BUTTON_HEIGHT.small);
+const ICON_BTN_HIT_SLOP = minTouchSlop(44, 44);
+
+export type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'destructive';
+export type ButtonSize = 'large' | 'regular' | 'small';
 
 export function Label({
   children,
-  size = 16,
+  size = 15,
   color,
   bold = false,
   mono = false,
@@ -76,16 +83,16 @@ export function Card({
       style={[
         {
           borderColor: borderColor ?? t.line,
-          borderWidth: 1.2,
-          borderRadius: 20,
-          padding: 15,
-          gap: 10,
+          borderWidth: 1,
+          borderRadius: RADIUS.card,
+          padding: SPACING.lg,
+          gap: SPACING.md,
           backgroundColor: fill ?? t.surface,
-          shadowColor: '#1b2c15',
-          shadowOffset: { width: 0, height: 3 },
-          shadowOpacity: t.dark ? 0.22 : 0.07,
-          shadowRadius: 10,
-          elevation: 3,
+          shadowColor: '#111315',
+          shadowOffset: { width: 0, height: 2 },
+          shadowOpacity: t.dark ? 0.16 : 0.04,
+          shadowRadius: 8,
+          elevation: t.dark ? 1 : 2,
         },
         style,
       ]}
@@ -98,6 +105,8 @@ export function Card({
 export function Btn({
   title,
   onPress,
+  variant,
+  size,
   accent,
   disabled,
   loading = false,
@@ -110,6 +119,8 @@ export function Btn({
 }: {
   title: string;
   onPress: () => void;
+  variant?: ButtonVariant;
+  size?: ButtonSize;
   accent?: string;
   disabled?: boolean;
   loading?: boolean;
@@ -121,31 +132,63 @@ export function Btn({
   haptic?: HapticKind;
 }) {
   const t = useTheme();
-  const isLime = accent === lime && !danger;
-  const isForestSelected = selected && !accent && !danger;
-  const fill = danger
+  const resolvedVariant: ButtonVariant =
+    variant ??
+    (danger ? 'destructive' : accent === lime ? 'primary' : 'outline');
+  const resolvedSize: ButtonSize = size ?? (compact ? 'small' : 'regular');
+
+  const isPrimary = resolvedVariant === 'primary';
+  const isDestructive = resolvedVariant === 'destructive';
+  const isSecondary = resolvedVariant === 'secondary';
+  const isGhost = resolvedVariant === 'ghost';
+  const isSelected = !!selected && !accent && !isPrimary && !isDestructive;
+
+  const fill = isDestructive
     ? t.danger
-    : isForestSelected
-      ? forest
-      : (accent ?? t.surface);
-  const edge = danger
+    : isPrimary
+      ? t.primary
+      : isSelected
+        ? t.softGreen
+        : isSecondary
+          ? t.muted
+          : isGhost
+            ? 'transparent'
+            : (accent ?? t.surface);
+
+  const edge = isDestructive
     ? t.dangerEdge
-    : isLime
-      ? forestLime
-      : isForestSelected
-        ? limeBorder
-        : accent
-          ? 'rgba(0,0,0,0.16)'
-          : t.line;
-  const textColor = danger
-    ? '#ffffff'
-    : isLime
-      ? '#111a08'
-      : isForestSelected
-        ? '#ffffff'
-        : accent
-          ? ink
-          : t.ink;
+    : isPrimary
+      ? limeBorder
+      : isSelected
+        ? t.softGreenBorder
+        : isGhost
+          ? 'transparent'
+          : accent
+            ? 'rgba(0,0,0,0.14)'
+            : t.line;
+
+  const textColor = isDestructive
+    ? '#FFFFFF'
+    : isPrimary
+      ? t.primaryInk
+      : isSelected
+        ? t.softGreenInk
+        : isGhost
+          ? t.softGreenInk
+          : accent
+            ? ink
+            : t.ink;
+
+  const height =
+    resolvedSize === 'large'
+      ? BUTTON_HEIGHT.large
+      : resolvedSize === 'small'
+        ? BUTTON_HEIGHT.small
+        : BUTTON_HEIGHT.regular;
+
+  const radius = resolvedSize === 'small' ? RADIUS.iconButton : RADIUS.button;
+  const fontSize = resolvedSize === 'small' ? 13.5 : resolvedSize === 'large' ? 16 : 15;
+  const paddingHorizontal = resolvedSize === 'small' ? SPACING.md : SPACING.lg;
   const isDisabled = !!disabled || loading;
 
   return (
@@ -154,38 +197,194 @@ export function Btn({
       accessibilityRole={selected === undefined ? 'button' : 'radio'}
       accessibilityState={{ disabled: isDisabled, busy: loading, checked: selected }}
       disabled={isDisabled}
-      hitSlop={compact ? COMPACT_HIT_SLOP : undefined}
-      haptic={haptic ?? (isLime ? 'primary' : undefined)}
+      hitSlop={resolvedSize === 'small' ? COMPACT_HIT_SLOP : undefined}
+      haptic={haptic ?? (isPrimary ? 'primary' : undefined)}
       onPress={onPress}
       fill={fill}
       edge={edge}
-      radius={compact ? 12 : 14}
-      depth={isLime || isForestSelected || danger ? 2 : 1}
+      radius={radius}
+      depth={isGhost || isSecondary ? 0 : isPrimary || isDestructive ? 2 : 1}
       style={style}
       faceStyle={{
-        minWidth: 42,
-        minHeight: compact ? 38 : 46,
+        minWidth: 44,
+        minHeight: height,
         flexDirection: 'row',
-        gap: 7,
+        gap: SPACING.sm,
         alignItems: 'center',
         justifyContent: 'center',
-        paddingHorizontal: compact ? 12 : 16,
-        paddingVertical: compact ? 6 : 10,
+        paddingHorizontal,
+        paddingVertical: resolvedSize === 'small' ? 6 : 10,
       }}
     >
       {loading && <ActivityIndicator size="small" color={textColor} />}
-      <Label bold size={compact ? 13.5 : 15} color={textColor}>
+      <Label bold size={fontSize} color={textColor} numberOfLines={1}>
         {title}
       </Label>
     </RaisedButton>
   );
 }
 
-const AVATAR_COLORS = ['#ea536b', '#2e8814', '#1d76e8', '#e59a0e', '#8b52e0', '#189a87'];
+export function IconButton({
+  children,
+  onPress,
+  accessibilityLabel,
+  variant = 'surface',
+  size = 44,
+  disabled = false,
+  debounceMs = 0,
+  style,
+}: {
+  children: ReactNode;
+  onPress: () => void;
+  accessibilityLabel: string;
+  variant?: 'surface' | 'muted' | 'ghost';
+  size?: number;
+  disabled?: boolean;
+  debounceMs?: number;
+  style?: ViewStyle;
+}) {
+  const t = useTheme();
+  const fill =
+    variant === 'ghost' ? 'transparent' : variant === 'muted' ? t.muted : t.surface;
+  const edge = variant === 'ghost' ? 'transparent' : t.line;
+
+  return (
+    <RaisedButton
+      accessibilityLabel={accessibilityLabel}
+      disabled={disabled}
+      hitSlop={size < 48 ? ICON_BTN_HIT_SLOP : undefined}
+      fill={fill}
+      edge={edge}
+      radius={RADIUS.iconButton}
+      depth={variant === 'surface' ? 1 : 0}
+      debounceMs={debounceMs}
+      onPress={onPress}
+      style={style}
+      faceStyle={{
+        width: size,
+        height: size,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      {children}
+    </RaisedButton>
+  );
+}
+
+export function SegmentedControl<T extends string | number>({
+  values,
+  value,
+  onChange,
+  format = String,
+  accessibilityLabel,
+  counts,
+  compact = false,
+}: {
+  values: readonly T[];
+  value: T;
+  onChange: (next: T) => void;
+  format?: (v: T) => string;
+  accessibilityLabel?: string;
+  counts?: Partial<Record<string, number>>;
+  compact?: boolean;
+}) {
+  const t = useTheme();
+  return (
+    <View
+      accessibilityRole="radiogroup"
+      accessibilityLabel={accessibilityLabel}
+      style={[
+        segStyles.track,
+        {
+          backgroundColor: t.muted,
+          borderColor: t.line,
+        },
+      ]}
+    >
+      {values.map((item) => {
+        const selected = item === value;
+        const count = counts?.[String(item)] ?? 0;
+        const text = count > 0 ? `${format(item)} (${count})` : format(item);
+        return (
+          <Pressable
+            key={String(item)}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: selected }}
+            aria-checked={selected}
+            onPress={() => {
+              if (!selected) {
+                hapticSelect();
+                onChange(item);
+              }
+            }}
+            style={({ pressed }) => [
+              segStyles.segment,
+              compact && segStyles.segmentCompact,
+              selected && [
+                segStyles.segmentActive,
+                {
+                  backgroundColor: t.surface,
+                  borderColor: t.line,
+                  shadowOpacity: t.dark ? 0.18 : 0.06,
+                },
+              ],
+              pressed && !selected && { opacity: 0.72 },
+            ]}
+          >
+            <Label
+              bold={selected}
+              size={compact ? 13 : 13.5}
+              color={selected ? t.ink : t.soft}
+              numberOfLines={1}
+            >
+              {text}
+            </Label>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+const segStyles = StyleSheet.create({
+  track: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 3,
+    borderRadius: RADIUS.input,
+    borderWidth: 1,
+    gap: 3,
+  },
+  segment: {
+    flex: 1,
+    minHeight: 38,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 6,
+    borderRadius: RADIUS.sm + 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  segmentCompact: {
+    minHeight: 34,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+  },
+  segmentActive: {
+    shadowColor: '#111315',
+    shadowOffset: { width: 0, height: 1 },
+    shadowRadius: 3,
+    elevation: 1,
+  },
+});
+
+const AVATAR_COLORS = ['#EF4444', '#22C55E', '#2196F3', '#F5B82E', '#8B5CF6', '#14B8A6'];
 
 export function AvatarCircle({
   name,
-  size = 38,
+  size = 40,
   color,
 }: {
   name: string;
@@ -208,7 +407,7 @@ export function AvatarCircle({
         justifyContent: 'center',
       }}
     >
-      <Label bold size={Math.round(size * 0.44)} color="#ffffff">
+      <Label bold size={Math.round(size * 0.44)} color="#FFFFFF">
         {initial}
       </Label>
     </View>
@@ -233,20 +432,20 @@ export function StatTile({
       accessibilityLabel={`${label}: ${value}`}
       style={{
         flex: 1,
-        minWidth: 90,
+        minWidth: 88,
         backgroundColor: bg,
         borderColor: border,
-        borderWidth: 1.2,
-        borderRadius: 16,
-        paddingVertical: 11,
-        paddingHorizontal: 12,
+        borderWidth: 1,
+        borderRadius: RADIUS.lg,
+        paddingVertical: SPACING.md,
+        paddingHorizontal: SPACING.md,
         gap: 2,
       }}
     >
       <Label bold size={20}>
         {value}
       </Label>
-      <Label size={11.5} color={t.soft}>
+      <Label size={12} color={t.soft}>
         {label}
       </Label>
     </View>
@@ -259,8 +458,8 @@ export function PillBadge({ text }: { text: string }) {
     <View
       style={{
         backgroundColor: t.softGreen,
-        borderRadius: 999,
-        paddingHorizontal: 9,
+        borderRadius: RADIUS.pill,
+        paddingHorizontal: 10,
         paddingVertical: 3,
       }}
     >

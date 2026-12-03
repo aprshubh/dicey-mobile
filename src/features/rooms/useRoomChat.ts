@@ -18,9 +18,11 @@ type PendingMessage = {
 
 export function useRoomChat(room: RoomDocument | null, userId: string, blocked: readonly { id: string }[]) {
   const roomId = room?.id ?? null;
+  const roomRound = room?.round ?? 1;
+  const sessionKey = roomId ? `${roomId}:${roomRound}` : null;
   const activeRoomId = room && room.status !== 'finished' && room.game?.phase !== 'finished' ? room.id : null;
   const readOnly = !!roomId && !activeRoomId;
-  const [chatRoomId, setChatRoomId] = useState(roomId);
+  const [chatSessionKey, setChatSessionKey] = useState(sessionKey);
   const [messages, setMessages] = useState<ChatMessage[]>(() =>
     (roomId && realtimeClient.getCachedChatHistory(roomId)?.messages) || [],
   );
@@ -37,15 +39,20 @@ export function useRoomChat(room: RoomDocument | null, userId: string, blocked: 
   const isOpen = useRef(false);
   const bubbleTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
-  if (chatRoomId !== roomId) {
-    setChatRoomId(roomId);
+  if (chatSessionKey !== sessionKey) {
+    const prevRoomId = chatSessionKey?.split(':')[0] ?? null;
+    const isRematch = Boolean(roomId && prevRoomId === roomId && chatSessionKey !== null);
+    if (isRematch && roomId) {
+      realtimeClient.clearCachedChatHistory(roomId);
+    }
+    setChatSessionKey(sessionKey);
     setOpen(false);
     setError('');
     setDraft('');
     setSending(false);
     setConnected(!!roomId && realtimeClient.isSubscribedTo(roomId));
-    const cached = roomId ? realtimeClient.getCachedChatHistory(roomId) : null;
-    setHistoryLoaded(!!cached?.historyLoaded);
+    const cached = roomId && !isRematch ? realtimeClient.getCachedChatHistory(roomId) : null;
+    setHistoryLoaded(isRematch ? true : !!cached?.historyLoaded);
     setUnread(0);
     setBubbles({});
     setMessages(cached?.messages ?? []);
@@ -149,7 +156,7 @@ export function useRoomChat(room: RoomDocument | null, userId: string, blocked: 
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
     };
-  }, [roomId, userId]);
+  }, [roomId, roomRound, userId]);
 
   const openChat = useCallback(() => {
     if (!roomId) return;

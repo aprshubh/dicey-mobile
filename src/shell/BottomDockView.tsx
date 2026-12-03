@@ -1,4 +1,4 @@
-import React, { memo, startTransition, useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -11,13 +11,13 @@ import { router } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import Animated, {
   useAnimatedStyle,
+  useDerivedValue,
   useReducedMotion,
-  useSharedValue,
-  withTiming,
-  type SharedValue,
+  withSpring,
 } from 'react-native-reanimated';
 import { useAccount } from '../features/account/account-store';
 import { gameName } from '../features/game/game-name';
+import { HOME_GAME_CARD, HomeGameCardGradient } from '../features/home/HomeGameCardGradient';
 import { useMatch } from '../features/offline/match-store';
 import { OfflineSetup } from '../features/offline/OfflineSetup';
 import { usePrefs } from '../features/settings/preferences';
@@ -28,8 +28,8 @@ import { RaisedButton } from '../shared/ui/RaisedButton';
 import { Sheet } from '../shared/ui/Sheet';
 import { StickyFooterShell } from '../shared/ui/StickyFooterShell';
 import { VectorIcon, type VectorIconName } from '../shared/ui/skia/VectorIcons';
-import { forest, forestMid, ink, lime, limeBorder, useTheme } from '../shared/ui/theme';
-import { MOTION } from '../shared/ui/tokens';
+import { lime, useTheme } from '../shared/ui/theme';
+import { MOTION, RADIUS } from '../shared/ui/tokens';
 
 type TabName = 'index' | 'friends' | 'rules' | 'profile';
 
@@ -41,16 +41,14 @@ const TABS: { name: TabName; label: string; icon: VectorIconName }[] = [
 ];
 
 const TAB_GAP = 4;
-const PILL_TIMING = {
-  duration: MOTION.duration.toggle,
-  easing: MOTION.easing.out,
-};
+const PILL_SPRING = { damping: 27, stiffness: 330, mass: 0.65 };
+const PILL_TRAIL_SPRING = { damping: 25, stiffness: 230, mass: 0.65 };
+const PLAY_SPRING = { ...MOTION.spring.sheet, overshootClamping: true };
 
-const DockTabButton = memo(function DockTabButton({
+function DockTabButton({
   tab,
-  index,
-  sliderIndex,
   active,
+  reduced,
   showBadge,
   badge,
   activeColor,
@@ -58,25 +56,24 @@ const DockTabButton = memo(function DockTabButton({
   onPress,
 }: {
   tab: (typeof TABS)[number];
-  index: number;
-  sliderIndex: SharedValue<number>;
   active: boolean;
+  reduced: boolean;
   showBadge: boolean;
   badge: number;
   activeColor: string;
   idleColor: string;
   onPress: () => void;
 }) {
-  const iconAnimStyle = useAnimatedStyle(() => {
-    const dist = Math.abs(sliderIndex.value - index);
-    const focus = dist < 1 ? 1 - dist : 0;
-    return {
-      transform: [
-        { translateY: -1.5 * focus },
-        { scale: 1 + 0.08 * focus },
-      ],
-    };
+  const focus = useDerivedValue(() => {
+    const target = active ? 1 : 0;
+    return reduced ? target : withSpring(target, MOTION.spring.cardOut);
   });
+  const iconAnimStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateY: -1.5 * focus.value },
+      { scale: 1 + 0.08 * focus.value },
+    ],
+  }));
 
   return (
     <Pressable
@@ -94,18 +91,12 @@ const DockTabButton = memo(function DockTabButton({
         />
         {showBadge && <View style={styles.badgeDot} />}
       </Animated.View>
-      <Text
-        style={[
-          styles.tabLabel,
-          active && styles.tabLabelActive,
-          { color: active ? activeColor : idleColor },
-        ]}
-      >
+      <Text style={[styles.tabLabel, { color: active ? activeColor : idleColor }]}>
         {tab.label}
       </Text>
     </Pressable>
   );
-});
+}
 
 export default function BottomDockView({
   state,
@@ -125,6 +116,7 @@ export default function BottomDockView({
   const [playSheetOpen, setPlaySheetOpen] = useState(false);
   const [offlineMode, setOfflineMode] = useState<OfflineMode | null>(null);
   const [rowWidth, setRowWidth] = useState(() => Math.min(winWidth - 28, 460));
+  const [playHeight, setPlayHeight] = useState<number | null>(null);
 
   const activeRouteName = state.routes[state.index]?.name;
   const isHome = activeRouteName === 'index';
@@ -135,32 +127,35 @@ export default function BottomDockView({
 
   const tabWidth = Math.max(0, (rowWidth - TAB_GAP * (TABS.length - 1)) / TABS.length);
 
-  const sliderIndex = useSharedValue(activeIndex);
-  const tabWidthSV = useSharedValue(tabWidth);
-  const lastTargetIndex = useRef(activeIndex);
+  const pillPosition = useDerivedValue(() =>
+    reduced ? activeIndex : withSpring(activeIndex, PILL_SPRING),
+  );
+  const pillTrail = useDerivedValue(() =>
+    reduced ? activeIndex : withSpring(activeIndex, PILL_TRAIL_SPRING),
+  );
+  const pillAnimStyle = useAnimatedStyle(() => {
+    // The trailing spring adds stretch while the pill moves and catches up at rest.
+    const stretch = Math.min(Math.abs(pillPosition.value - pillTrail.value) * 0.45, 0.26);
+    const extraWidth = tabWidth * stretch;
+    const center = (pillPosition.value + pillTrail.value) / 2;
+    const offset = center * (tabWidth + TAB_GAP);
+    const maxOffset = (TABS.length - 1) * (tabWidth + TAB_GAP);
+    const translateX = Math.max(extraWidth / 2, Math.min(offset, maxOffset - extraWidth / 2));
+    return { transform: [{ translateX }, { scaleX: 1 + stretch }] };
+  });
 
-  useEffect(() => {
-    tabWidthSV.value = tabWidth;
-  }, [tabWidth, tabWidthSV]);
-
-  useEffect(() => {
-    if (lastTargetIndex.current === activeIndex) return;
-    lastTargetIndex.current = activeIndex;
-    sliderIndex.value = reduced ? activeIndex : withTiming(activeIndex, PILL_TIMING);
-  }, [activeIndex, reduced, sliderIndex]);
-
-  const pillAnimStyle = useAnimatedStyle(() => ({
-    width: tabWidthSV.value,
-    transform: [
-      {
-        translateX: sliderIndex.value * (tabWidthSV.value + TAB_GAP),
-      },
-    ],
+  const playProgress = useDerivedValue(() => {
+    const target = isHome ? 1 : 0;
+    return reduced ? target : withSpring(target, PLAY_SPRING);
+  });
+  const playSlotStyle = useAnimatedStyle(() => ({
+    height: playHeight === null ? (isHome ? undefined : 0) : playHeight * playProgress.value,
+    opacity: playProgress.value,
   }));
 
-  const activeTabBg = t.dark ? 'rgba(142, 224, 36, 0.16)' : '#e4f3cc';
-  const activeTabColor = t.dark ? '#a8eb34' : forestMid;
-  const idleTabColor = t.dark ? '#93a095' : '#646d65';
+  const activeTabBg = t.softGreen;
+  const activeTabColor = t.softGreenInk;
+  const idleTabColor = t.soft;
 
   const onTabRowLayout = (e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;
@@ -172,25 +167,30 @@ export default function BottomDockView({
   return (
     <>
       <View pointerEvents="box-none" style={styles.outer}>
-        <StickyFooterShell bottomInset={insets.bottom}>
-          {isHome && (
-            <View style={styles.ctaWrap}>
+        <StickyFooterShell bottomInset={insets.bottom} contentStyle={styles.dockContent}>
+          <Animated.View
+            style={[styles.ctaSlot, playSlotStyle]}
+            pointerEvents={isHome ? 'auto' : 'none'}
+            accessibilityElementsHidden={!isHome}
+            importantForAccessibility={isHome ? 'auto' : 'no-hide-descendants'}
+            aria-hidden={!isHome}
+          >
+            <View onLayout={(event) => setPlayHeight(event.nativeEvent.layout.height)} style={styles.ctaWrap}>
               <RaisedButton
-                fill={lime}
-                edge={t.dark ? '#d2ff62' : limeBorder}
-                radius={16}
+                fill={HOME_GAME_CARD.fill}
+                edge={HOME_GAME_CARD.border}
+                radius={HOME_GAME_CARD.radius}
                 depth={2}
                 haptic="primary"
                 debounceMs={250}
                 accessibilityLabel={`Play ${gameName(game)}`}
-                onPress={() => {
-                  setPlaySheetOpen(true);
-                }}
+                onPress={() => setPlaySheetOpen(true)}
                 faceStyle={styles.playBtnFace}
               >
+                <HomeGameCardGradient />
                 <View style={styles.playBtnInner}>
                   <View style={styles.playIconBadge}>
-                    <VectorIcon name="play" size={14} color={lime} />
+                    <VectorIcon name="play" size={14} color={HOME_GAME_CARD.title} />
                   </View>
                   <Text style={styles.playBtnTitle}>
                     Play {gameName(game)}
@@ -203,7 +203,7 @@ export default function BottomDockView({
                 </View>
               </RaisedButton>
             </View>
-          )}
+          </Animated.View>
 
           <View onLayout={onTabRowLayout} style={styles.tabRow}>
             {tabWidth > 0 && (
@@ -211,7 +211,7 @@ export default function BottomDockView({
                 pointerEvents="none"
                 style={[
                   styles.slidingPill,
-                  { backgroundColor: activeTabBg },
+                  { backgroundColor: activeTabBg, width: tabWidth },
                   pillAnimStyle,
                 ]}
               />
@@ -223,9 +223,8 @@ export default function BottomDockView({
                 <DockTabButton
                   key={tab.name}
                   tab={tab}
-                  index={idx}
-                  sliderIndex={sliderIndex}
                   active={idx === activeIndex}
+                  reduced={reduced}
                   showBadge={tab.name === 'friends' && badge > 0}
                   badge={badge}
                   activeColor={activeTabColor}
@@ -238,12 +237,8 @@ export default function BottomDockView({
                       canPreventDefault: true,
                     });
                     if (idx !== activeIndex && !event.defaultPrevented) {
-                      lastTargetIndex.current = idx;
-                      sliderIndex.value = reduced ? idx : withTiming(idx, PILL_TIMING);
                       hapticSelect();
-                      startTransition(() => {
-                        navigateToTab(route.key);
-                      });
+                      navigateToTab(route.key);
                     }
                   }}
                 />
@@ -355,12 +350,19 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
   },
+  dockContent: {
+    gap: 0,
+  },
+  ctaSlot: {
+    overflow: 'hidden',
+  },
   ctaWrap: {
     width: '100%',
-    paddingBottom: 2,
+    paddingBottom: 10,
   },
   playBtnFace: {
     width: '100%',
+    borderWidth: HOME_GAME_CARD.borderWidth,
     minHeight: 48,
     paddingHorizontal: 16,
     paddingVertical: 10,
@@ -377,7 +379,7 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: forest,
+    backgroundColor: 'rgba(255,255,255,0.14)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -385,7 +387,7 @@ const styles = StyleSheet.create({
     fontFamily: 'SpaceGrotesk_700Bold',
     fontSize: 16.5,
     letterSpacing: -0.3,
-    color: ink,
+    color: HOME_GAME_CARD.title,
   },
   resumeTag: {
     paddingHorizontal: 8,
@@ -396,7 +398,7 @@ const styles = StyleSheet.create({
   resumeTagText: {
     fontFamily: 'SpaceGrotesk_700Bold',
     fontSize: 11,
-    color: forest,
+    color: HOME_GAME_CARD.detail,
   },
   tabRow: {
     width: '100%',
@@ -410,23 +412,20 @@ const styles = StyleSheet.create({
     left: 0,
     top: 0,
     bottom: 0,
-    borderRadius: 16,
+    borderRadius: RADIUS.iconButton,
   },
   tab: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 7,
-    borderRadius: 16,
+    borderRadius: RADIUS.iconButton,
     gap: 3,
     zIndex: 1,
   },
   tabLabel: {
     fontFamily: 'SpaceGrotesk_500Medium',
     fontSize: 11.5,
-  },
-  tabLabelActive: {
-    fontFamily: 'SpaceGrotesk_700Bold',
   },
   badgeDot: {
     position: 'absolute',
@@ -435,9 +434,9 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#e8342a',
+    backgroundColor: '#DC2626',
     borderWidth: 1.5,
-    borderColor: '#ffffff',
+    borderColor: '#FFFFFF',
   },
   pressed: {
     opacity: 0.78,

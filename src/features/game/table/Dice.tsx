@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pressable } from 'react-native';
 import {
   Box,
@@ -19,7 +19,6 @@ import {
   useDerivedValue,
   useReducedMotion,
   useSharedValue,
-  withDelay,
   withRepeat,
   withSequence,
   withTiming,
@@ -30,7 +29,7 @@ import {
 import type { PlayerColor } from '../../../shared/domain/types';
 import { minTouchSlop } from '../../../shared/ui/tokens';
 import { COLOR_HEX } from '../board/colors';
-import { DICE_ROLL_MS, DICE_SETTLE_MS } from '../motion';
+import { DICE_MIN_LANDING_MS, DICE_ROLL_MS } from '../motion';
 
 const COMPACT_DICE_SLOP = minTouchSlop(44);
 
@@ -233,6 +232,7 @@ export const Dice = memo(function Dice({
   rollId,
   ready,
   rolling,
+  landingMs,
   color = 'blue',
   onPress,
   compact,
@@ -241,6 +241,7 @@ export const Dice = memo(function Dice({
   rollId: number;
   ready: boolean;
   rolling: boolean;
+  landingMs?: number;
   color?: PlayerColor;
   onPress: () => void;
   compact: boolean;
@@ -259,7 +260,7 @@ export const Dice = memo(function Dice({
   const shadowOpacity = useSharedValue(0.46);
   const readyPulse = useSharedValue(0);
 
-  const previous = useRef({ rollId, value, rolling: false });
+  const previous = useRef({ rollId, rolling: false });
   const spinVariant = useRef(0);
   const [sixLanded, setSixLanded] = useState(false);
   const reduced = useReducedMotion();
@@ -267,7 +268,7 @@ export const Dice = memo(function Dice({
   const [tracked, setTracked] = useState({ rollId, rolling });
   if (tracked.rollId !== rollId || tracked.rolling !== rolling) {
     setTracked({ rollId, rolling });
-    setSixLanded(reduced && tracked.rollId !== rollId && value === 6);
+    setSixLanded((reduced || landingMs === 0) && tracked.rollId !== rollId && value === 6);
   }
 
   useEffect(() => {
@@ -282,12 +283,12 @@ export const Dice = memo(function Dice({
     return () => cancelAnimation(readyPulse);
   }, [ready, reduced, readyPulse]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const last = previous.current;
-    previous.current = { rollId, value, rolling };
+    previous.current = { rollId, rolling };
     const confirmed = last.rollId !== rollId;
 
-    if (reduced) {
+    if (reduced || (confirmed && landingMs === 0)) {
       rx.value = target.x;
       ry.value = target.y;
       rz.value = 0;
@@ -299,31 +300,40 @@ export const Dice = memo(function Dice({
       return;
     }
 
+    if (!confirmed && rolling === last.rolling) return;
+
+    const duration = confirmed ? landingMs ?? DICE_ROLL_MS : DICE_ROLL_MS;
     const spinTiming = {
-      duration: DICE_ROLL_MS,
+      duration,
       easing: Easing.bezier(0.28, 0.06, 0.18, 1),
     };
     const popTiming = { duration: 130, easing: Easing.bezier(0.42, 0, 0.22, 1) };
     const pop = () => withSequence(withTiming(1.1, popTiming), withTiming(1, popTiming));
     const celebrating = confirmed && value === 6;
 
-    // Continue the tap's tumble toward the confirmed result without relaunching the die.
-    if (confirmed && last.rolling) {
-      if (last.value !== value) {
-        rx.value = withTiming(nextSpinRad(rx.value, target.x, 1, 1), spinTiming);
-        ry.value = withTiming(nextSpinRad(ry.value, target.y, 1, 1), spinTiming);
-        rz.value = withTiming(nextSpinRad(rz.value, 0, 0, 1), spinTiming);
-      }
-      if (celebrating) {
-        tossScale.value = withDelay(DICE_SETTLE_MS, pop());
-        const id = setTimeout(() => setSixLanded(true), DICE_SETTLE_MS);
-        return () => clearTimeout(id);
-      }
-      return;
-    }
+    const celebrateAtLanding = () => {
+      if (!celebrating) return;
+      const id = setTimeout(() => {
+        tossScale.value = pop();
+        setSixLanded(true);
+      }, duration);
+      return () => clearTimeout(id);
+    };
 
-    // On a failed request the preview tumble completes on the last confirmed face.
-    if (!confirmed && (!rolling || last.rolling)) return;
+    if (last.rolling) {
+      const settleTiming = confirmed ? spinTiming : { ...spinTiming, duration: DICE_MIN_LANDING_MS };
+      rx.value = withTiming(nextSpinRad(rx.value, target.x, 0, 1), settleTiming);
+      ry.value = withTiming(nextSpinRad(ry.value, target.y, 0, -1), settleTiming);
+      rz.value = withTiming(nextSpinRad(rz.value, 0, 0, 1), settleTiming);
+      if (!confirmed) {
+        tossX.value = withTiming(0, settleTiming);
+        tossY.value = withTiming(0, settleTiming);
+        tossScale.value = withTiming(1, settleTiming);
+        shadowScale.value = withTiming(1, settleTiming);
+        shadowOpacity.value = withTiming(0.46, settleTiming);
+      }
+      return celebrateAtLanding();
+    }
 
     const variant = spinVariant.current++;
     const dirX: 1 | -1 = variant % 2 === 0 ? 1 : -1;
@@ -333,16 +343,23 @@ export const Dice = memo(function Dice({
     const extraTurnsY = 2 + ((variant + 1) % 2);
     const sway = variant % 2 === 0 ? 2.2 : -2.2;
 
-    // 3D tumble matching Web EASE_DICE_ROLL
-    rx.value = withTiming(nextSpinRad(rx.value, target.x, extraTurnsX, dirX), spinTiming);
-    ry.value = withTiming(nextSpinRad(ry.value, target.y, extraTurnsY, dirY), spinTiming);
-    rz.value = withTiming(nextSpinRad(rz.value, 0, 0, dirZ), spinTiming);
+    if (rolling && !confirmed) {
+      // Whole turns keep the repeating preview seamless until the result arrives.
+      const previewTiming = { duration: DICE_ROLL_MS, easing: Easing.linear };
+      rx.value = withRepeat(withTiming(rx.value + 2 * TURN, previewTiming), -1, false);
+      ry.value = withRepeat(withTiming(ry.value - 2 * TURN, previewTiming), -1, false);
+      rz.value = withRepeat(withTiming(rz.value + TURN, previewTiming), -1, false);
+    } else {
+      rx.value = withTiming(nextSpinRad(rx.value, target.x, extraTurnsX, dirX), spinTiming);
+      ry.value = withTiming(nextSpinRad(ry.value, target.y, extraTurnsY, dirY), spinTiming);
+      rz.value = withTiming(nextSpinRad(rz.value, 0, 0, dirZ), spinTiming);
+    }
 
     // Toss arc keyframes matching Web DICE_HOP_TIMES [0, 0.36, 0.72, 0.88, 1]
-    const t1 = DICE_ROLL_MS * 0.36;
-    const t2 = DICE_ROLL_MS * 0.36;
-    const t3 = DICE_ROLL_MS * 0.16;
-    const t4 = DICE_ROLL_MS - t1 - t2 - t3;
+    const t1 = duration * 0.36;
+    const t2 = duration * 0.36;
+    const t3 = duration * 0.16;
+    const t4 = duration - t1 - t2 - t3;
     const easeOut = Easing.bezier(0, 0, 0.58, 1);
     const easeIn = Easing.bezier(0.42, 0, 1, 1);
     const easeInOut = Easing.bezier(0.42, 0, 0.58, 1);
@@ -360,20 +377,12 @@ export const Dice = memo(function Dice({
       withTiming(0, { duration: t4, easing: easeInOut }),
     );
 
-    const scaleSequence = withSequence(
+    tossScale.value = withSequence(
       withTiming(1.16, { duration: t1, easing: easeOut }),
       withTiming(0.96, { duration: t2, easing: easeIn }),
       withTiming(1.02, { duration: t3, easing: easeOut }),
       withTiming(1, { duration: t4, easing: easeInOut }),
     );
-    tossScale.value =
-      celebrating
-        ? withSequence(
-            scaleSequence,
-            withDelay(DICE_SETTLE_MS - DICE_ROLL_MS, pop()),
-          )
-        : scaleSequence;
-
     shadowScale.value = withSequence(
       withTiming(0.62, { duration: t1, easing: easeOut }),
       withTiming(1.08, { duration: t2, easing: easeIn }),
@@ -387,15 +396,12 @@ export const Dice = memo(function Dice({
       withTiming(0.46, { duration: t4, easing: easeInOut }),
     );
 
-    if (celebrating) {
-      const id = setTimeout(() => setSixLanded(true), DICE_SETTLE_MS);
-      return () => clearTimeout(id);
-    }
-    return undefined;
+    return celebrateAtLanding();
   }, [
     rollId,
     value,
     rolling,
+    landingMs,
     reduced,
     target,
     rx,

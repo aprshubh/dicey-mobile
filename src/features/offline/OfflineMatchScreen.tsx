@@ -102,6 +102,7 @@ export default function Offline() {
       <Table
         key={game.id}
         game={game}
+        mode={config.mode === 'vs-computer' ? 'Vs. Bots' : 'Pass & Play'}
         notice={notice}
         mine={!game.players[game.currentPlayerIndex].isBot}
         perspective={config.mode === 'vs-computer' ? config.humanColor : 'blue'}

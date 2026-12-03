@@ -20,7 +20,11 @@ async function ensureMicPermission(): Promise<void> {
     buttonNegative: 'Not now',
   });
   if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
-    throw new Error('Microphone permission denied. Enable it in Android Settings to use voice chat.');
+    const error = new Error(
+      'Microphone permission denied. Enable it in Android Settings to use voice chat.',
+    );
+    error.name = 'PermissionDeniedError';
+    throw error;
   }
 }
 

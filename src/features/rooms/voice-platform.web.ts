@@ -9,18 +9,35 @@ export const voiceRuntime: VoiceRuntime | null =
     }),
     releaseMic: (stream) => stream.getTracks().forEach((track) => track.stop()),
     connect: (config) => new RTCPeerConnection(config),
-    play(event) {
+    play(event, onPlaybackBlocked) {
       const audio = new Audio();
       audio.autoplay = true;
       audio.setAttribute('playsinline', '');
       audio.srcObject = event.streams[0] ?? new MediaStream([event.track]);
+      const attemptPlay = () => {
+        void audio
+          .play()
+          .then(() => {
+            onPlaybackBlocked?.(false);
+          })
+          .catch(() => {
+            if (!audio.muted) {
+              onPlaybackBlocked?.(true);
+            }
+          });
+      };
+      attemptPlay();
       return {
         setVolume(volume) {
           audio.volume = volume;
           audio.muted = volume === 0;
+          if (audio.muted) onPlaybackBlocked?.(false);
         },
-        resume: () => { void audio.play().catch(() => undefined); },
+        resume: () => {
+          attemptPlay();
+        },
         close() {
+          onPlaybackBlocked?.(false);
           audio.pause();
           audio.srcObject = null;
         },

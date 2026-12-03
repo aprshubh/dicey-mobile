@@ -31,9 +31,16 @@ export interface CreateRoomOptions {
 export type RoomReportReason = 'harassment' | 'hate' | 'spam' | 'other';
 
 export const roomsApi = {
-  async getIceServers(roomId: string) {
-    const result = await request<{ data: { iceServers: RTCIceServer[] } }>(`/rooms/${roomId}/voice/ice`);
-    return result.data.iceServers;
+  async getIceServers(roomId: string): Promise<{ iceServers: RTCIceServer[]; relayConfigured: boolean }> {
+    const result = await request<{ data: { iceServers?: RTCIceServer[]; relayConfigured?: boolean } }>(
+      `/rooms/${roomId}/voice/ice`,
+    );
+    const iceServers = Array.isArray(result.data?.iceServers) ? result.data.iceServers : [];
+    const relayConfigured =
+      typeof result.data?.relayConfigured === 'boolean'
+        ? result.data.relayConfigured
+        : iceServers.length > 0;
+    return { iceServers, relayConfigured };
   },
 
   async reportPlayer(roomId: string, playerId: string, reason: RoomReportReason, messageId?: string) {

@@ -2,15 +2,25 @@ import { friendsApi, type RoomInviteEntry } from './api';
 import { useAccount } from '../account/account-store';
 
 let generation = 0;
+let inFlight: { userId: string; promise: Promise<void> } | null = null;
 
-export async function refreshFriends() {
+export function refreshFriends() {
   const id = useAccount.getState().user?.id;
-  if (!id) return;
+  if (!id) return Promise.resolve();
+  if (inFlight && inFlight.userId === id) return inFlight.promise;
   const request = ++generation;
-  const friends = await friendsApi.getOverview();
-  if (request === generation && useAccount.getState().user?.id === id) {
-    useAccount.setState({ friends });
-  }
+  const promise = friendsApi
+    .getOverview()
+    .then((friends) => {
+      if (request === generation && useAccount.getState().user?.id === id) {
+        useAccount.setState({ friends });
+      }
+    })
+    .finally(() => {
+      if (inFlight?.promise === promise) inFlight = null;
+    });
+  inFlight = { userId: id, promise };
+  return promise;
 }
 
 export function receiveRoomInvite(invite: RoomInviteEntry) {

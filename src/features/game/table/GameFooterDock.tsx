@@ -1,6 +1,5 @@
 import React, { memo, useState } from 'react';
 import {
-  Pressable,
   StyleSheet,
   Switch,
   Text,
@@ -19,21 +18,12 @@ import { Btn, Label, PillBadge } from '../../../shared/ui/primitives';
 import { RaisedButton } from '../../../shared/ui/RaisedButton';
 import { Sheet } from '../../../shared/ui/Sheet';
 import { StickyFooterShell } from '../../../shared/ui/StickyFooterShell';
-import { VectorIcon, type VectorIconName } from '../../../shared/ui/skia/VectorIcons';
-import { forest, forestMid, ink, lime, limeBorder, row, useTheme } from '../../../shared/ui/theme';
+import { FooterActionRow, type FooterAction } from '../../../shared/ui/FooterActionRow';
+import { VectorIcon } from '../../../shared/ui/skia/VectorIcons';
+import { forestMid, ink, lime, limeBorder, row, useTheme } from '../../../shared/ui/theme';
 import { usePrefs } from '../../settings/preferences';
 import { COLOR_HEX } from '../board/colors';
 import { gameName } from '../game-name';
-
-export type GameFooterAction = {
-  key: string;
-  label: string;
-  icon: VectorIconName;
-  active?: boolean;
-  badge?: number;
-  accessibilityLabel?: string;
-  onPress: () => void;
-};
 
 const QUICK_RULES: Record<GameType, { title: string; body: string }[]> = {
   ludo: [
@@ -86,57 +76,6 @@ const SLIDER_LABELS = {
   musicVolume: 'Music',
   voiceVolume: 'Voice chat',
 } as const;
-
-const FooterActionButton = memo(function FooterActionButton({
-  item,
-  activeBg,
-  activeColor,
-  idleColor,
-}: {
-  item: GameFooterAction;
-  activeBg: string;
-  activeColor: string;
-  idleColor: string;
-}) {
-  const color = item.active ? activeColor : idleColor;
-  return (
-    <Pressable
-      onPress={item.onPress}
-      accessibilityRole="button"
-      accessibilityLabel={
-        item.accessibilityLabel ??
-        (item.badge ? `${item.label}, ${item.badge} unread` : item.label)
-      }
-      accessibilityState={{ selected: !!item.active }}
-      style={({ pressed }) => [
-        styles.actionBtn,
-        item.active && { backgroundColor: activeBg },
-        pressed && styles.pressed,
-      ]}
-    >
-      <View style={styles.iconWrap}>
-        <VectorIcon name={item.icon} size={20} color={color} />
-        {!!item.badge && item.badge > 0 && (
-          <View style={styles.badgePill}>
-            <Text style={styles.badgeText}>
-              {item.badge > 9 ? '9+' : item.badge}
-            </Text>
-          </View>
-        )}
-      </View>
-      <Text
-        numberOfLines={1}
-        style={[
-          styles.actionLabel,
-          item.active && styles.actionLabelActive,
-          { color },
-        ]}
-      >
-        {item.label}
-      </Text>
-    </Pressable>
-  );
-});
 
 /**
  * Isolated settings sheet so GameFooterDock does not subscribe to theme/volume/sfx/music prefs while closed.
@@ -226,7 +165,7 @@ const TableSettingsSheet = memo(function TableSettingsSheet({
             <Switch
               accessibilityLabel={TOGGLE_LABELS[k]}
               value={toggleValues[k]}
-              trackColor={{ false: t.divider, true: limeBorder }}
+              trackColor={{ false: t.line, true: lime }}
               thumbColor={toggleValues[k] ? forestMid : t.surface}
               onValueChange={(v) => {
                 usePrefs.setState({ [k]: v });
@@ -277,9 +216,9 @@ const TableSettingsSheet = memo(function TableSettingsSheet({
                     return next;
                   });
                 }}
-                minimumTrackTintColor={forestMid}
-                maximumTrackTintColor={t.divider}
-                thumbTintColor={limeBorder}
+                minimumTrackTintColor={t.dark ? lime : forestMid}
+                maximumTrackTintColor={t.line}
+                thumbTintColor={lime}
               />
             </View>
           );
@@ -337,14 +276,16 @@ export const GameFooterDock = memo(function GameFooterDock({
   finished,
   busy,
   rematchLabel,
-  onRoll,
   onRematch,
   onLeave,
   onOpenChat,
   chatUnread = 0,
   voiceSupported = false,
   micEnabled = false,
+  micBusy = false,
   onToggleMic,
+  speakerEnabled = false,
+  onToggleSpeaker,
   onLayout,
 }: {
   gameType: GameType;
@@ -357,14 +298,16 @@ export const GameFooterDock = memo(function GameFooterDock({
   finished: boolean;
   busy?: boolean;
   rematchLabel: string;
-  onRoll: () => void;
   onRematch: () => void;
   onLeave: () => void;
   onOpenChat?: () => void;
   chatUnread?: number;
   voiceSupported?: boolean;
   micEnabled?: boolean;
+  micBusy?: boolean;
   onToggleMic?: () => void;
+  speakerEnabled?: boolean;
+  onToggleSpeaker?: () => void;
   onLayout?: (e: LayoutChangeEvent) => void;
 }) {
   const t = useTheme();
@@ -373,11 +316,7 @@ export const GameFooterDock = memo(function GameFooterDock({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
 
-  const activeBg = t.dark ? 'rgba(142, 224, 36, 0.16)' : '#e4f3cc';
-  const activeColor = t.dark ? '#a8eb34' : forestMid;
-  const idleColor = t.dark ? '#93a095' : '#646d65';
-
-  const actions: GameFooterAction[] = [];
+  const actions: FooterAction[] = [];
 
   if (onOpenChat) {
     actions.push({
@@ -399,6 +338,7 @@ export const GameFooterDock = memo(function GameFooterDock({
       label: micEnabled ? 'Mic On' : 'Mic',
       icon: micEnabled ? 'mic' : 'micOff',
       active: micEnabled,
+      busy: micBusy,
       accessibilityLabel: micEnabled ? 'Mute microphone' : 'Unmute microphone',
       onPress: () => {
         hapticToggle(!micEnabled);
@@ -407,18 +347,32 @@ export const GameFooterDock = memo(function GameFooterDock({
     });
   }
 
-  actions.push({
-    key: 'sound',
-    label: soundEnabled ? 'Sound' : 'Muted',
-    icon: soundEnabled ? 'volume' : 'volumeOff',
-    active: soundEnabled,
-    accessibilityLabel: soundEnabled ? 'Mute sound' : 'Unmute sound',
-    onPress: () => {
-      const next = !soundEnabled;
-      usePrefs.setState({ sound: next });
-      hapticToggle(next);
-    },
-  });
+  if (voiceSupported && onToggleSpeaker) {
+    actions.push({
+      key: 'speaker',
+      label: 'Voice',
+      icon: speakerEnabled ? 'volume' : 'volumeOff',
+      active: speakerEnabled,
+      accessibilityLabel: speakerEnabled ? 'Mute room voice' : 'Unmute room voice',
+      onPress: () => {
+        hapticToggle(!speakerEnabled);
+        onToggleSpeaker();
+      },
+    });
+  } else {
+    actions.push({
+      key: 'sound',
+      label: soundEnabled ? 'Sound' : 'Muted',
+      icon: soundEnabled ? 'volume' : 'volumeOff',
+      active: soundEnabled,
+      accessibilityLabel: soundEnabled ? 'Mute sound' : 'Unmute sound',
+      onPress: () => {
+        const next = !soundEnabled;
+        usePrefs.setState({ sound: next });
+        hapticToggle(next);
+      },
+    });
+  }
 
   if (!voiceSupported) {
     actions.push({
@@ -460,7 +414,6 @@ export const GameFooterDock = memo(function GameFooterDock({
   return (
     <>
       <StickyFooterShell onLayout={onLayout} style={styles.shellOverride}>
-        {/* Top contextual action / turn status bar */}
         {finished ? (
           <RaisedButton
             fill={lime}
@@ -476,24 +429,6 @@ export const GameFooterDock = memo(function GameFooterDock({
             <View style={styles.primaryBarRow}>
               <VectorIcon name="play" size={14} color={ink} />
               <Text style={styles.primaryBarText}>{rematchLabel}</Text>
-            </View>
-          </RaisedButton>
-        ) : canRoll ? (
-          <RaisedButton
-            fill={lime}
-            edge={t.dark ? '#d2ff62' : limeBorder}
-            radius={14}
-            depth={2}
-            haptic="primary"
-            accessibilityLabel="Roll Dice"
-            onPress={onRoll}
-            faceStyle={styles.primaryBarFace}
-          >
-            <View style={styles.primaryBarRow}>
-              <View style={styles.diceBadge}>
-                <VectorIcon name="dice" size={15} color={lime} />
-              </View>
-              <Text style={styles.primaryBarText}>Roll Dice</Text>
             </View>
           </RaisedButton>
         ) : (
@@ -519,23 +454,14 @@ export const GameFooterDock = memo(function GameFooterDock({
                 ? 'Rolling dice…'
                 : canMove
                   ? `Rolled ${diceValue ?? ''} · Tap a highlighted pawn`
-                  : `${activePlayerName}'s turn`}
+                  : canRoll
+                    ? 'Tap your dice'
+                    : `${activePlayerName}'s turn`}
             </Text>
           </View>
         )}
 
-        {/* Bottom icon actions row */}
-        <View style={styles.actionRow}>
-          {actions.map((item) => (
-            <FooterActionButton
-              key={item.key}
-              item={item}
-              activeBg={activeBg}
-              activeColor={activeColor}
-              idleColor={idleColor}
-            />
-          ))}
-        </View>
+        <FooterActionRow actions={actions} />
       </StickyFooterShell>
 
       {settingsOpen && (
@@ -573,14 +499,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
   },
-  diceBadge: {
-    width: 24,
-    height: 24,
-    borderRadius: 8,
-    backgroundColor: forest,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   primaryBarText: {
     fontFamily: 'SpaceGrotesk_700Bold',
     fontSize: 15,
@@ -608,56 +526,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     letterSpacing: -0.1,
     flexShrink: 1,
-  },
-  actionRow: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 4,
-  },
-  actionBtn: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 6,
-    borderRadius: 14,
-    gap: 3,
-  },
-  iconWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  actionLabel: {
-    fontFamily: 'SpaceGrotesk_500Medium',
-    fontSize: 11,
-  },
-  actionLabelActive: {
-    fontFamily: 'SpaceGrotesk_700Bold',
-  },
-  badgePill: {
-    position: 'absolute',
-    right: -9,
-    top: -4,
-    minWidth: 16,
-    height: 16,
-    borderRadius: 8,
-    paddingHorizontal: 4,
-    backgroundColor: '#e8342a',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1.5,
-    borderColor: '#ffffff',
-  },
-  badgeText: {
-    fontFamily: 'SpaceGrotesk_700Bold',
-    fontSize: 9.5,
-    color: '#ffffff',
-    lineHeight: 11,
-  },
-  pressed: {
-    opacity: 0.76,
-    transform: [{ scale: 0.97 }],
   },
   sheetCard: {
     padding: 13,

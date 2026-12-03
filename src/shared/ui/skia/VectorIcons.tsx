@@ -30,6 +30,10 @@ export type VectorIconName =
   | 'close'
   | 'play'
   | 'chat'
+  | 'bell'
+  | 'copy'
+  | 'share'
+  | 'refresh'
   | 'volume'
   | 'volumeOff'
   | 'mic'
@@ -53,6 +57,24 @@ export const VectorIcon = memo(function VectorIcon({
   return (
     <Canvas style={{ width: size, height: size }}>
       <Group transform={[{ scale: s }]}>
+        {name === 'copy' && (
+          <Path path="M 8 16 H 5 A 2 2 0 0 1 3 14 V 5 A 2 2 0 0 1 5 3 H 14 A 2 2 0 0 1 16 5 V 8 M 10 8 H 19 A 2 2 0 0 1 21 10 V 19 A 2 2 0 0 1 19 21 H 10 A 2 2 0 0 1 8 19 V 10 A 2 2 0 0 1 10 8 Z"
+            style="stroke" strokeWidth={1.8} strokeJoin="round" color={color} />
+        )}
+        {name === 'share' && (
+          <Path path="M 12 15 V 3 M 8 7 L 12 3 L 16 7 M 7 10 H 6 A 2 2 0 0 0 4 12 V 19 A 2 2 0 0 0 6 21 H 18 A 2 2 0 0 0 20 19 V 12 A 2 2 0 0 0 18 10 H 17"
+            style="stroke" strokeWidth={1.8} strokeJoin="round" strokeCap="round" color={color} />
+        )}
+        {name === 'refresh' && (
+          <Path path="M 20 4 V 9 H 15 M 20 9 A 8 8 0 1 0 20 15"
+            style="stroke" strokeWidth={1.8} strokeJoin="round" strokeCap="round" color={color} />
+        )}
+        {name === 'bell' && (
+          <Path
+            path="M 10 20 Q 12 22 14 20 M 5 17 H 19 L 17.5 15 V 10 A 5.5 5.5 0 0 0 6.5 10 V 15 Z"
+            style="stroke" strokeWidth={1.8} strokeJoin="round" strokeCap="round" color={color}
+          />
+        )}
         {name === 'settings' && (
           <Group>
             <Path

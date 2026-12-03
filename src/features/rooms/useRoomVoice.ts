@@ -23,6 +23,7 @@ function sameNonSpeakingVoiceState(a: VoiceState, b: VoiceState): boolean {
     a.micOn === b.micOn &&
     a.micBusy === b.micBusy &&
     a.speakerOn === b.speakerOn &&
+    a.playbackBlocked === b.playbackBlocked &&
     a.error === b.error &&
     sameBoolMap(a.remoteMic, b.remoteMic) &&
     sameBoolMap(a.mutedPeers, b.mutedPeers)
@@ -61,11 +62,18 @@ export function useRoomVoice(room: RoomDocument | null, userId: string, blocked:
     let relayRequest = 0;
     const loadRelay = () => {
       const requestId = ++relayRequest;
-      void roomsApi.getIceServers(roomId).then((servers) => {
-        if (active && requestId === relayRequest) session.setRelayServers(servers);
+      const promise = roomsApi.getIceServers(roomId).then(({ iceServers, relayConfigured }) => {
+        if (!active || requestId !== relayRequest) return;
+        if (!relayConfigured || iceServers.length === 0) {
+          trackEvent('voice_relay_config_failed', { reason: 'unconfigured' });
+        }
+        session.setRelayServers(iceServers);
       }).catch(() => {
-        if (active && requestId === relayRequest) trackEvent('voice_relay_config_failed');
+        if (active && requestId === relayRequest) {
+          trackEvent('voice_relay_config_failed', { reason: 'request_failed' });
+        }
       });
+      session.setRelayPending(promise);
     };
     loadRelay();
     const refresh = setInterval(() => {

@@ -1,15 +1,20 @@
+const path = require('node:path');
 const { getDefaultConfig } = require('expo/metro-config');
 
 const config = getDefaultConfig(__dirname);
 
-// Exclude native build directories from Metro file crawling (avoids OneDrive reparse-point EINVAL on Windows).
+// Keep generated native builds and exports out of Metro's OneDrive file crawl.
 const existingBlockList = config.resolver.blockList;
-const nativeBuildBlock = /[\\/]android[\\/].*/;
+const projectPath = path.resolve(__dirname)
+  .split(/[\\/]/)
+  .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  .join(String.raw`[\\/]`);
+const buildBlock = new RegExp(String.raw`^${projectPath}[\\/](?:android|dist)(?:[\\/]|$)`);
 
 config.resolver.blockList = Array.isArray(existingBlockList)
-  ? [...existingBlockList, nativeBuildBlock]
+  ? [...existingBlockList, buildBlock]
   : existingBlockList
-    ? [existingBlockList, nativeBuildBlock]
-    : [nativeBuildBlock];
+    ? [existingBlockList, buildBlock]
+    : [buildBlock];
 
 module.exports = config;

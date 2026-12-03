@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 import { router } from 'expo-router';
+import { openSettingsFrom } from '../settings/settings-morph';
 import { authApi } from './api';
 import { roomsApi } from '../rooms/api';
 import { rememberRoom } from '../rooms/active-room';
@@ -8,11 +9,12 @@ import { clearBlockedPlayers } from '../rooms/blocked-players';
 import { SignedIn } from './AuthScreen';
 import { useAccount } from './account-store';
 import type { UserMatchStats } from '../../shared/domain/types';
-import { AvatarCircle, Btn, Card, Label, StatTile } from '../../shared/ui/primitives';
+import { AvatarCircle, Btn, Card, IconButton, Label, StatTile } from '../../shared/ui/primitives';
 import { Field, type FieldHandle } from '../../shared/ui/fields';
 import { ErrorState, StatusBanner } from '../../shared/ui/FeedbackStates';
 import { Screen } from '../../shared/ui/Screen';
 import { Sheet } from '../../shared/ui/Sheet';
+import { VectorIcon } from '../../shared/ui/skia/VectorIcons';
 import { lime, row, useTheme } from '../../shared/ui/theme';
 import { useAction } from '../../shared/hooks/useAction';
 
@@ -22,6 +24,7 @@ function Profile() {
   const splitFields = width >= 320 && fontScale <= 1.25;
   const usernameRef = useRef<FieldHandle>(null);
   const newPasswordRef = useRef<FieldHandle>(null);
+  const settingsBtnRef = useRef<ComponentRef<typeof View>>(null);
   const user = useAccount((s) => s.user)!,
     [name, setName] = useState(user.name),
     [username, setUsername] = useState(user.username ?? ''),
@@ -60,7 +63,22 @@ function Profile() {
   };
 
   return (
-    <Screen title="Profile" back={false} showFooterDice={false}>
+    <Screen
+      title="Profile"
+      back={false}
+      headerAction={
+        <View ref={settingsBtnRef} collapsable={false}>
+          <IconButton
+            accessibilityLabel="Settings"
+            variant="surface"
+            size={40}
+            onPress={() => openSettingsFrom(settingsBtnRef)}
+          >
+            <VectorIcon name="settings" size={19} color={t.ink} />
+          </IconButton>
+        </View>
+      }
+    >
       {/* Hero Profile Card */}
       <Card>
         <View style={[row, { gap: 12, flexWrap: 'nowrap' }]}>
@@ -182,6 +200,7 @@ function Profile() {
           />
           <Btn
             title="Delete account"
+            variant="destructive"
             compact
             disabled={a.busy || passwordAction.busy}
             onPress={() => {

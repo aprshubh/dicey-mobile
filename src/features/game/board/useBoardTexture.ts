@@ -12,7 +12,9 @@ import {
 import { drawLudoBoard } from './drawLudoBoard';
 import { drawSnlBoard } from './drawSnlBoard';
 
-const MAX_CACHE_BYTES = 32 * 1024 * 1024;
+const MAX_CACHE_BYTES = 16 * 1024 * 1024;
+const IDLE_CACHE_BYTES = 8 * 1024 * 1024;
+const MAX_BOARD_PIXEL_RATIO = 3;
 const SIZE_BUCKET_PX = 32;
 
 interface CacheEntry {
@@ -37,10 +39,10 @@ function getCachedTexture(key: string): SkImage | undefined {
   return existing.image;
 }
 
-function evictUnreferenced() {
-  if (totalCacheBytes <= MAX_CACHE_BYTES) return;
+function evictUnreferenced(limitBytes = MAX_CACHE_BYTES) {
+  if (totalCacheBytes <= limitBytes) return;
   for (const [key, entry] of textureCache) {
-    if (totalCacheBytes <= MAX_CACHE_BYTES) break;
+    if (totalCacheBytes <= limitBytes) break;
     // Never dispose a texture that is currently referenced by a mounted board.
     if (entry.refs > 0) continue;
     entry.image.dispose();
@@ -65,7 +67,14 @@ function releaseTexture(key: string) {
   const entry = textureCache.get(key);
   if (!entry) return;
   entry.refs = Math.max(0, entry.refs - 1);
-  evictUnreferenced();
+  let anyReferenced = false;
+  for (const cached of textureCache.values()) {
+    if (cached.refs > 0) {
+      anyReferenced = true;
+      break;
+    }
+  }
+  evictUnreferenced(anyReferenced ? MAX_CACHE_BYTES : IDLE_CACHE_BYTES);
 }
 
 function rasterizeBoard(
@@ -110,7 +119,7 @@ export function useBoardTexture(
   size: number,
 ): { image: SkImage | null; picture: SkPicture | null } {
   const typeface = useTypeface(SpaceGrotesk_700Bold);
-  const pixelRatio = Math.min(Math.max(PixelRatio.get(), 1), 4);
+  const pixelRatio = Math.min(Math.max(PixelRatio.get(), 1), MAX_BOARD_PIXEL_RATIO);
   const rawPixelSize = Math.max(0, Math.round(size * pixelRatio));
   const pixelSize =
     rawPixelSize > 0 ? Math.ceil(rawPixelSize / SIZE_BUCKET_PX) * SIZE_BUCKET_PX : 0;

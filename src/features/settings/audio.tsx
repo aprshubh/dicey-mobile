@@ -45,6 +45,47 @@ const hops = [
 ];
 export type SoundCue = keyof typeof clips;
 const players = new Map<string, ReturnType<typeof createAudioPlayer>>();
+
+// Perceptual curve matching dicey web engine.ts so sliders feel natural and soft
+const perceptualGain = (volume: number): number => {
+  const clamped = Math.max(0, Math.min(1, volume));
+  return clamped <= 0.001 ? 0 : Math.pow(clamped, 1.45);
+};
+
+// Smoothly duck BGM on big game moments matching dicey web sfx.ts
+const DUCK_PARAMS: Partial<Record<SoundCue, { holdMs: number; level: number }>> = {
+  six: { holdMs: 500, level: 0.56 },
+  capture: { holdMs: 900, level: 0.5 },
+  home: { holdMs: 750, level: 0.48 },
+  ladder: { holdMs: 600, level: 0.52 },
+  snake: { holdMs: 710, level: 0.5 },
+  win: { holdMs: 1350, level: 0.38 },
+};
+
+let duckLevel = 1;
+let duckTimer: ReturnType<typeof setTimeout> | null = null;
+const duckListeners = new Set<() => void>();
+const subscribeDuck = (listener: () => void) => {
+  duckListeners.add(listener);
+  return () => { duckListeners.delete(listener); };
+};
+const getDuckLevel = () => duckLevel;
+function triggerMusicDuck(event: SoundCue) {
+  const params = DUCK_PARAMS[event];
+  if (!params) return;
+  if (duckTimer) clearTimeout(duckTimer);
+  if (duckLevel !== params.level) {
+    duckLevel = params.level;
+    duckListeners.forEach((listener) => listener());
+  }
+  duckTimer = setTimeout(() => {
+    duckTimer = null;
+    if (duckLevel !== 1) {
+      duckLevel = 1;
+      duckListeners.forEach((listener) => listener());
+    }
+  }, params.holdMs);
+}
 function triggerEventHaptic(event: SoundCue, step: number) {
   switch (event) {
     case 'roll':
@@ -96,11 +137,12 @@ export function feedback(event: SoundCue, step = 0) {
     triggerEventHaptic(event, step);
   }
   if (!p.sound || !p.sfx) return;
+  triggerMusicDuck(event);
   const hop = Math.min(step, hops.length - 1);
   const key = event === 'hop' ? 'hop-' + hop : event;
   const player = players.get(key) ?? createAudioPlayer(event === 'hop' ? hops[hop] : clips[event]);
   players.set(key, player);
-  player.volume = p.sfxVolume;
+  player.volume = perceptualGain(p.sfxVolume);
   void player
     .seekTo(0)
     .then(() => player.play())
@@ -124,36 +166,51 @@ export function setVoiceSpeaking(speaking: boolean) {
   voiceListeners.forEach((listener) => listener());
 }
 
-export function AudioSession() {
-  const bg = useAudioPlayer(require('../../../assets/sounds/music.wav')),
-    sound = usePrefs((s) => s.sound),
-    music = usePrefs((s) => s.music),
-    volume = usePrefs((s) => s.musicVolume);
+function BackgroundMusicPlayer() {
+  const bg = useAudioPlayer(require('../../../assets/sounds/music.wav'));
+  const volume = usePrefs((s) => s.musicVolume);
   const speaking = useSyncExternalStore(subscribeVoice, getVoiceSpeaking, getVoiceSpeaking);
+  const duck = useSyncExternalStore(subscribeDuck, getDuckLevel, getDuckLevel);
+
   useEffect(() => {
-    setMusicLevels(bg, speaking ? volume * 0.55 : volume);
-  }, [bg, speaking, volume]);
-  useEffect(() => {
-    void setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'duckOthers' }).catch(
-      () => undefined,
-    );
-    return () => {
-      players.forEach((p) => p.remove());
-      players.clear();
-    };
-  }, []);
+    const base = perceptualGain(volume);
+    const multiplier = (speaking ? 0.55 : 1) * duck;
+    setMusicLevels(bg, base * multiplier);
+  }, [bg, speaking, duck, volume]);
+
   useEffect(() => {
     const apply = (active: boolean) => {
-      if (sound && music && active) bg.play();
+      if (active) bg.play();
       else bg.pause();
     };
     apply(AppState.currentState === 'active');
     const sub = AppState.addEventListener('change', (s) => {
-      const active = s === 'active';
-      if (!active) cancelAllHaptics();
-      apply(active);
+      apply(s === 'active');
     });
-    return () => sub.remove();
-  }, [bg, sound, music]);
+    return () => {
+      sub.remove();
+      bg.pause();
+    };
+  }, [bg]);
+
   return null;
+}
+
+export function AudioSession() {
+  const sound = usePrefs((s) => s.sound);
+  const music = usePrefs((s) => s.music);
+  useEffect(() => {
+    void setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'duckOthers' }).catch(
+      () => undefined,
+    );
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s !== 'active') cancelAllHaptics();
+    });
+    return () => {
+      sub.remove();
+      players.forEach((p) => p.remove());
+      players.clear();
+    };
+  }, []);
+  return sound && music ? <BackgroundMusicPlayer /> : null;
 }

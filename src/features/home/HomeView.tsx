@@ -1,5 +1,6 @@
-import React, { memo, useEffect, useState } from 'react';
+import React, { memo, useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
+  AppState,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,26 +10,27 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useIsFocused } from 'expo-router';
-import { Canvas, LinearGradient, RoundedRect, vec } from '@shopify/react-native-skia';
 import Animated, {
   Easing,
   cancelAnimation,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withRepeat,
   withTiming,
 } from 'react-native-reanimated';
 import { useMatch } from '../offline/match-store';
 import { usePrefs } from '../settings/preferences';
+import { openSettingsFrom } from '../settings/settings-morph';
 import { OfflineSetup } from '../offline/OfflineSetup';
 import { gameName } from '../game/game-name';
 import type { GameType, OfflineMode } from '../../shared/domain/types';
 import { AnimatedPressable } from '../../shared/ui/AnimatedPressable';
 import { hapticPrimary, hapticSelect, hapticTap } from '../../shared/ui/haptics';
-import { useTheme } from '../../shared/ui/theme';
-import { minTouchSlop, MOTION } from '../../shared/ui/tokens';
+import { ink, lime, limeBorder, useTheme } from '../../shared/ui/theme';
+import { minTouchSlop, MOTION, RADIUS, SCREEN_PADDING, SPACING } from '../../shared/ui/tokens';
+import { HOME_GAME_CARD, HomeGameCardGradient } from './HomeGameCardGradient';
 import {
+  AnimatedOnlineDieArt,
   BrandBadgeArt,
   BrandSparklesArt,
   FriendsUnderlineArt,
@@ -36,7 +38,6 @@ import {
   HeroSnlSceneArt,
   HomeIcon,
   MiniLudoArt,
-  OnlineFloatingDieArt,
   PassAndPlayArt,
   PlayOnlineBackdropArt,
   SnakeLadderArt,
@@ -49,17 +50,12 @@ const SETTINGS_HIT_SLOP = minTouchSlop(40);
 const GamePickerCard = memo(function GamePickerCard({
   choice,
   selected,
-  dark,
-  initialWidth,
   onPress,
 }: {
   choice: GameType;
   selected: boolean;
-  dark: boolean;
-  initialWidth: number;
   onPress: () => void;
 }) {
-  const [size, setSize] = useState({ width: initialWidth, height: 68 });
   const reduced = useReducedMotion();
   const activeProgress = useSharedValue(selected ? 1 : 0);
 
@@ -79,33 +75,22 @@ const GamePickerCard = memo(function GamePickerCard({
     opacity: activeProgress.value,
   }));
 
+  const t = useTheme();
   const isLudo = choice === 'ludo';
   const title = isLudo ? 'Ludo' : 'Snakes &\nLadders';
   const detail = isLudo ? 'Race your pawns' : 'Climb to 100';
 
-  const onLayout = (e: LayoutChangeEvent) => {
-    const { width, height } = e.nativeEvent.layout;
-    if (width > 0 && height > 0) {
-      setSize((prev) =>
-        Math.abs(prev.width - width) > 0.5 || Math.abs(prev.height - height) > 0.5
-          ? { width, height }
-          : prev,
-      );
-    }
-  };
-
   return (
     <AnimatedPressable
       onPress={onPress}
-      onLayout={onLayout}
       accessibilityRole="radio"
       accessibilityLabel={gameName(choice)}
       accessibilityState={{ checked: selected }}
       style={[
         styles.gameCard,
         {
-          backgroundColor: dark ? '#1d221e' : '#ffffff',
-          borderColor: selected ? '#8ee024' : dark ? '#2f3a31' : '#e4e5dc',
+          backgroundColor: t.surface,
+          borderColor: selected ? HOME_GAME_CARD.border : t.line,
         },
         selected ? styles.gameCardSelectedShadow : styles.gameCardIdleShadow,
       ]}
@@ -115,15 +100,7 @@ const GamePickerCard = memo(function GamePickerCard({
         pointerEvents="none"
         style={[StyleSheet.absoluteFill, activeBgStyle]}
       >
-        <Canvas style={{ width: size.width, height: size.height }}>
-          <RoundedRect x={0} y={0} width={size.width} height={size.height} r={15}>
-            <LinearGradient
-              start={vec(0, 0)}
-              end={vec(size.width, size.height)}
-              colors={['#2f7812', '#1d5b0d', '#164a0a']}
-            />
-          </RoundedRect>
-        </Canvas>
+        <HomeGameCardGradient />
       </Animated.View>
 
       <View style={styles.gameCardArt}>
@@ -134,7 +111,7 @@ const GamePickerCard = memo(function GamePickerCard({
           numberOfLines={2}
           style={[
             styles.gameCardTitle,
-            { color: selected ? '#ffffff' : dark ? '#f3f5f1' : '#141916' },
+            { color: selected ? HOME_GAME_CARD.title : t.ink },
           ]}
         >
           {title}
@@ -143,7 +120,7 @@ const GamePickerCard = memo(function GamePickerCard({
           numberOfLines={1}
           style={[
             styles.gameCardDetail,
-            { color: selected ? '#d6f0b6' : dark ? '#9ca89e' : '#5f6860' },
+            { color: selected ? HOME_GAME_CARD.detail : t.soft },
           ]}
         >
           {detail}
@@ -152,7 +129,7 @@ const GamePickerCard = memo(function GamePickerCard({
       <HomeIcon
         name="chevron"
         size={14}
-        color={selected ? 'rgba(255,255,255,0.85)' : dark ? '#9aa69c' : '#586259'}
+        color={selected ? 'rgba(255,255,255,0.85)' : t.soft}
       />
     </AnimatedPressable>
   );
@@ -250,10 +227,39 @@ const OfflineCard = memo(function OfflineCard({
   );
 });
 
+/**
+ * Isolated floating 3D die + orbiting lime energy ring so focus, background, or
+ * modal state changes only pause/resume this animation without re-rendering HomeView.
+ */
+const FloatingOnlineDie = memo(function FloatingOnlineDie({
+  top,
+  reduced,
+  paused,
+}: {
+  top: number;
+  reduced: boolean;
+  paused: boolean;
+}) {
+  const isFocused = useIsFocused();
+  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      setAppActive(state === 'active');
+    });
+    return () => sub.remove();
+  }, []);
+
+  return (
+    <View pointerEvents="none" style={[styles.floatingDieWrap, { top, right: 15 }]}>
+      <AnimatedOnlineDieArt size={102} active={isFocused && appActive && !paused} reduced={reduced} />
+    </View>
+  );
+});
+
 export default function HomeView() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
-  const isFocused = useIsFocused();
   const game = usePrefs((s) => s.gameType);
   const savedGame = useMatch((s) => s.game?.phase === 'finished' ? undefined : s.game?.gameType);
   const [mode, setMode] = useState<OfflineMode | null>(null);
@@ -292,31 +298,9 @@ export default function HomeView() {
     ],
   }));
 
-  // Continuous up-and-down floating animation loop for Play Online die (paused when tab is unfocused)
-  const floatWave = useSharedValue(0);
-  useEffect(() => {
-    if (reduced || !isFocused) {
-      cancelAnimation(floatWave);
-      floatWave.value = 0;
-      return;
-    }
-    floatWave.value = withRepeat(
-      withTiming(1, {
-        duration: 1800,
-        easing: Easing.inOut(Easing.sin),
-      }),
-      -1,
-      true,
-    );
-    return () => cancelAnimation(floatWave);
-  }, [reduced, isFocused, floatWave]);
-
-  const floatingDieStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: 2 - 5 * floatWave.value }],
-  }));
-
   const compact = winWidth < 375 || winHeight < 760;
   const tight = winHeight < 700;
+  const settingsBtnRef = useRef<ComponentRef<typeof View>>(null);
   const offlineCardHeight = tight ? 124 : compact ? 136 : 148;
   const heroArtW = compact ? 154 : 176;
   const heroArtH = compact ? 126 : 142;
@@ -341,7 +325,41 @@ export default function HomeView() {
     >
       <TopBackdropArt width={winWidth} dark={t.dark} />
 
+      <View testID="home-header" style={[styles.header, tight && styles.headerTight]}>
+        <View style={styles.brandRow}>
+          <BrandBadgeArt size={compact ? 40 : 44} />
+          <View style={styles.brandTitleWrap}>
+            <Text style={[styles.brandText, compact && styles.brandTextCompact, { color: inkColor }]}>
+              Dicey
+            </Text>
+            <View style={styles.sparklesPos}>
+              <BrandSparklesArt />
+            </View>
+          </View>
+        </View>
+
+        <View ref={settingsBtnRef} collapsable={false}>
+          <AnimatedPressable
+            onPress={() => {
+              hapticTap();
+              openSettingsFrom(settingsBtnRef);
+            }}
+            hitSlop={SETTINGS_HIT_SLOP}
+            pressScale={0.9}
+            accessibilityRole="button"
+            accessibilityLabel="Settings"
+            style={[
+              styles.circleBtn,
+              { backgroundColor: pillBg, borderColor: pillBorder },
+            ]}
+          >
+            <HomeIcon name="settings" size={20} color={inkColor} />
+          </AnimatedPressable>
+        </View>
+      </View>
+
       <ScrollView
+        testID="home-scroll"
         style={styles.scroll}
         contentContainerStyle={[
           styles.screenBody,
@@ -350,39 +368,7 @@ export default function HomeView() {
         showsVerticalScrollIndicator={false}
         bounces
       >
-        <View style={[styles.container, tight && styles.containerTight, { maxWidth: 440 }]}>
-          {/* Header: Brand Logo + Wordmark on left, Settings only on right */}
-          <View style={styles.header}>
-            <View style={styles.brandRow}>
-              <BrandBadgeArt size={compact ? 40 : 44} />
-              <View style={styles.brandTitleWrap}>
-                <Text style={[styles.brandText, compact && styles.brandTextCompact, { color: inkColor }]}>
-                  Dicey
-                </Text>
-                <View style={styles.sparklesPos}>
-                  <BrandSparklesArt />
-                </View>
-              </View>
-            </View>
-
-            <AnimatedPressable
-              onPress={() => {
-                hapticTap();
-                router.push('/settings');
-              }}
-              hitSlop={SETTINGS_HIT_SLOP}
-              pressScale={0.94}
-              accessibilityRole="button"
-              accessibilityLabel="Settings"
-              style={[
-                styles.circleBtn,
-                { backgroundColor: pillBg, borderColor: pillBorder },
-              ]}
-            >
-              <HomeIcon name="settings" size={20} color={inkColor} />
-            </AnimatedPressable>
-          </View>
-
+        <View style={[styles.container, tight && styles.containerTight]}>
           {/* Hero Section with smooth Ludo <-> Snakes & Ladders 3D board transition */}
           <View style={[styles.heroRow, { minHeight: heroArtH - 6 }]}>
             <View style={styles.heroLeft}>
@@ -459,8 +445,6 @@ export default function HomeView() {
               <GamePickerCard
                 choice="ludo"
                 selected={game === 'ludo'}
-                dark={t.dark}
-                initialWidth={halfCardWidth}
                 onPress={() => {
                   if (game !== 'ludo') {
                     hapticSelect();
@@ -471,8 +455,6 @@ export default function HomeView() {
               <GamePickerCard
                 choice="snakes_and_ladders"
                 selected={game === 'snakes_and_ladders'}
-                dark={t.dark}
-                initialWidth={halfCardWidth}
                 onPress={() => {
                   if (game !== 'snakes_and_ladders') {
                     hapticSelect();
@@ -520,20 +502,12 @@ export default function HomeView() {
           >
             <PlayOnlineBackdropArt width={onlineBox.width} height={onlineBox.height} />
 
-            {/* Auto-floating 3D die loop above the pedestal */}
-            <Animated.View
-              pointerEvents="none"
-              style={[
-                styles.floatingDieWrap,
-                {
-                  top: Math.max(8, onlineBox.height * 0.56 - 40),
-                  right: 25,
-                },
-                floatingDieStyle,
-              ]}
-            >
-              <OnlineFloatingDieArt size={82} />
-            </Animated.View>
+            {/* Auto-floating 3D die + orbiting lime ring above the pedestal */}
+            <FloatingOnlineDie
+              top={Math.max(4, onlineBox.height * 0.52 - 50)}
+              reduced={reduced}
+              paused={mode !== null}
+            />
 
             <View style={styles.onlineContent}>
               <View style={styles.onlineHeader}>
@@ -631,22 +605,29 @@ const styles = StyleSheet.create({
   },
   container: {
     width: '100%',
-    paddingHorizontal: 16,
-    paddingTop: 6,
-    gap: 11,
+    maxWidth: SCREEN_PADDING.homeMaxWidth,
+    paddingHorizontal: SCREEN_PADDING.horizontal,
+    gap: SPACING.md,
   },
   containerTight: {
-    gap: 8,
+    gap: SPACING.sm,
   },
   header: {
+    width: '100%',
+    maxWidth: SCREEN_PADDING.homeMaxWidth,
+    alignSelf: 'center',
+    paddingHorizontal: SCREEN_PADDING.horizontal,
+    paddingTop: SPACING.sm,
+    paddingBottom: SPACING.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  headerTight: { paddingBottom: SPACING.sm },
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: SPACING.sm,
   },
   brandTitleWrap: {
     flexDirection: 'row',
@@ -669,15 +650,15 @@ const styles = StyleSheet.create({
   circleBtn: {
     width: 40,
     height: 40,
-    borderRadius: 20,
+    borderRadius: RADIUS.iconButton,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#1b2b16',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 3,
+    shadowColor: '#111315',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 2,
   },
   heroRow: {
     flexDirection: 'row',
@@ -764,8 +745,8 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 17,
-    borderWidth: 2,
+    borderRadius: HOME_GAME_CARD.radius,
+    borderWidth: HOME_GAME_CARD.borderWidth,
     paddingVertical: 8,
     paddingHorizontal: 9,
     gap: 6,
@@ -831,8 +812,8 @@ const styles = StyleSheet.create({
   },
   floatingDieWrap: {
     position: 'absolute',
-    width: 82,
-    height: 82,
+    width: 102,
+    height: 102,
     zIndex: 2,
   },
   onlineContent: {
@@ -868,37 +849,32 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#b3f218',
-    paddingVertical: 8,
-    paddingHorizontal: 11,
-    borderRadius: 11,
+    backgroundColor: lime,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderRadius: RADIUS.iconButton,
     borderWidth: 1,
-    borderColor: '#d2ff62',
-    shadowColor: '#081d08',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 3,
+    borderColor: limeBorder,
   },
   createRoomText: {
     fontFamily: 'SpaceGrotesk_700Bold',
-    fontSize: 12,
-    color: '#111a08',
+    fontSize: 12.5,
+    color: ink,
   },
   joinRoomBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(10, 38, 14, 0.52)',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: 11,
-    borderWidth: 1.2,
-    borderColor: 'rgba(255, 255, 255, 0.65)',
+    backgroundColor: 'rgba(17, 19, 21, 0.42)',
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderRadius: RADIUS.iconButton,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.5)',
   },
   joinRoomText: {
     fontFamily: 'SpaceGrotesk_700Bold',
-    fontSize: 12,
+    fontSize: 12.5,
     color: '#ffffff',
   },
   offlineRow: {
@@ -947,9 +923,5 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  pressedScale: {
-    opacity: 0.92,
-    transform: [{ scale: 0.98 }],
   },
 });

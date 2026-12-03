@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Field } from '../../shared/ui/fields';
 import { Btn, Label } from '../../shared/ui/primitives';
-import { row, lime, useTheme } from '../../shared/ui/theme';
+import { row, useTheme } from '../../shared/ui/theme';
 import { COLOR_HEX } from '../game/board/colors';
 import { startMatch, useMatch } from './match-store';
 import { router } from 'expo-router';
@@ -45,7 +45,7 @@ export function OfflineSetup({ mode, onClose }: { mode: OfflineMode; onClose: ()
               Starting a new match replaces your saved offline match.
             </Label>
           )}
-          <Btn title="Start match" accent={lime} onPress={begin} />
+          <Btn title="Start match" variant="primary" size="large" onPress={begin} />
         </>
       }
     >

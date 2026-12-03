@@ -2,8 +2,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { router } from 'expo-router';
 import { SEO_ROUTE_LIST } from './guides';
-import { Btn, Card, Label, PillBadge } from '../../shared/ui/primitives';
-import { Choices } from '../../shared/ui/fields';
+import { Btn, Card, Label, PillBadge, SegmentedControl } from '../../shared/ui/primitives';
 import { Screen } from '../../shared/ui/Screen';
 import { row, useTheme } from '../../shared/ui/theme';
 import { usePrefs } from '../settings/preferences';
@@ -51,16 +50,13 @@ export default function Rules() {
     [tab, setTab] = useState<keyof typeof rules>(game === 'ludo' ? 'Ludo' : 'Snakes');
 
   return (
-    <Screen title="Rules & Info" back={false} showFooterDice={false}>
-      <Card>
-        <Choices
-          compact
-          title="Guide"
-          value={tab}
-          values={['Ludo', 'Snakes', 'FAQ'] as const}
-          onPick={setTab}
-        />
-      </Card>
+    <Screen title="Rules & Info" back={false}>
+      <SegmentedControl
+        accessibilityLabel="Guide"
+        value={tab}
+        values={['Ludo', 'Snakes', 'FAQ'] as const}
+        onChange={setTab}
+      />
 
       {rules[tab].map(([title, body], idx) => (
         <Card key={title}>

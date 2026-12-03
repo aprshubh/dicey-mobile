@@ -8,5 +8,5 @@ export interface VoiceRuntime {
   captureMic(): Promise<MediaStream>;
   releaseMic(stream: MediaStream): void;
   connect(config: Pick<RTCConfiguration, 'iceServers'>): RTCPeerConnection;
-  play(event: RTCTrackEvent): VoiceOutput;
+  play(event: RTCTrackEvent, onPlaybackBlocked?: (blocked: boolean) => void): VoiceOutput;
 }

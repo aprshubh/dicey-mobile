@@ -1,6 +1,7 @@
 import type { ChatMessage } from '../../shared/domain/types';
 
-const disallowed = /[\u200B-\u200D\uFEFF\u202A-\u202E\u2066-\u2069\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
+// Preserve U+200D (ZWJ) so compound emoji like 👩‍💻 render intact.
+const disallowed = /[\u200B-\u200C\uFEFF\u202A-\u202E\u2066-\u2069\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
 
 // Keep the outgoing text identical to the server echo used to confirm delivery.
 export const normalizeChatText = (text: string) => text.replace(disallowed, '').replace(/\s+/g, ' ').trim();

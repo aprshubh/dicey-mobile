@@ -10,7 +10,7 @@ export default function TabsLayout() {
 
   return (
     <Tabs
-      detachInactiveScreens
+      detachInactiveScreens={false}
       tabBar={renderTabBar}
       screenOptions={{
         headerShown: false,

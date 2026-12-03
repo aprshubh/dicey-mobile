@@ -1,72 +1,69 @@
 import type { ReactNode } from 'react';
 import {
-  KeyboardAvoidingView,
-  Platform,
+  Keyboard,
   ScrollView,
   StyleSheet,
   useWindowDimensions,
   View,
   type RefreshControlProps,
 } from 'react-native';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { AppBackdrop } from './AppBackdrop';
-import { Label } from './primitives';
-import { RaisedButton } from './RaisedButton';
+import { AmbientGreenGlow } from './AmbientGreenGlow';
+import { useKeyboardHeight } from './keyboard';
+import { IconButton, Label } from './primitives';
 import { VectorIcon } from './skia/VectorIcons';
-import { forest, forestLime, row, useTheme } from './theme';
-import { minTouchSlop } from './tokens';
-
-const BACK_HIT_SLOP = minTouchSlop(40);
+import { row, useTheme } from './theme';
+import { HEADER_HEIGHT, SCREEN_PADDING, SPACING } from './tokens';
 
 export function Screen({
   title,
-  titlePill = false,
   headerAction,
+  header,
   footer,
   children,
   back = true,
   center = false,
   fullWidth = false,
-  showFooterDice = true,
   onBack,
   refreshControl,
 }: {
   title?: string;
-  titlePill?: boolean;
   headerAction?: ReactNode;
+  header?: ReactNode;
   footer?: ReactNode;
   children: ReactNode;
   back?: boolean;
   center?: boolean;
   fullWidth?: boolean;
-  showFooterDice?: boolean;
   onBack?: () => void;
   refreshControl?: React.ReactElement<RefreshControlProps>;
 }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
+  const keyboardHeight = useKeyboardHeight();
+  const keyboardStyle = useAnimatedStyle(() => ({
+    paddingBottom: keyboardHeight.value,
+  }));
   const { width, fontScale } = useWindowDimensions();
   const stackedHeader = !!headerAction && width / fontScale < 285;
+  const handleBack = () => {
+    Keyboard.dismiss();
+    if (onBack) onBack();
+    else if (router.canGoBack()) router.back();
+    else router.replace('/');
+  };
   const backButton = back && (
-    <RaisedButton
+    <IconButton
       accessibilityLabel="Go back"
-      hitSlop={BACK_HIT_SLOP}
-      fill={t.surface}
-      edge={t.line}
-      radius={20}
-      depth={1}
+      variant="surface"
+      size={40}
       debounceMs={250}
-      onPress={onBack ?? (() => (router.canGoBack() ? router.back() : router.replace('/')))}
-      faceStyle={{
-        width: 40,
-        height: 40,
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}
+      onPress={handleBack}
     >
       <VectorIcon name="back" size={18} color={t.ink} />
-    </RaisedButton>
+    </IconButton>
   );
   return (
     <View
@@ -74,14 +71,16 @@ export function Screen({
         flex: 1,
         backgroundColor: t.bg,
         overflow: 'hidden',
-        paddingTop: insets.top,
+        paddingTop: header ? 0 : insets.top,
         paddingLeft: insets.left,
         paddingRight: insets.right,
       }}
     >
-      <AppBackdrop showBottomWave={showFooterDice && !footer} />
+      {!header && <AmbientGreenGlow width={width} height={200} dark={t.dark} />}
+      {header}
 
-      <KeyboardAvoidingView style={styles.viewport} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <Animated.View style={[styles.viewport, keyboardStyle]}>
+        {!!header && <AmbientGreenGlow width={width} height={180} dark={t.dark} />}
         <ScrollView
           keyboardShouldPersistTaps="handled"
           refreshControl={refreshControl}
@@ -89,55 +88,35 @@ export function Screen({
           contentContainerStyle={[
             styles.scrollContent,
             center && styles.centeredContent,
-            { paddingBottom: footer ? 6 : insets.bottom },
+            { paddingBottom: footer ? SPACING.sm : insets.bottom },
           ]}
         >
-          <View style={fullWidth ? [styles.fullWidthContent, footer ? styles.fullWidthWithFooter : null] : styles.pageContent}>
+          <View style={[
+            fullWidth ? styles.fullWidthContent : styles.pageContent,
+            footer ? styles.withFooter : null,
+          ]}>
             {title && (
-              <View style={{ gap: 6, paddingHorizontal: fullWidth ? 4 : 0 }}>
-                {titlePill ? (
-                  <View style={styles.pillHeaderRow}>
-                    <View style={styles.headerSideLeft}>{backButton}</View>
-                    <View style={styles.titlePillCenter}>
-                      <View style={styles.titlePill}>
-                        <Label
-                          bold
-                          size={14.5}
-                          color="#ffffff"
-                          numberOfLines={1}
-                          accessibilityRole="header"
-                          style={{ letterSpacing: 0.2, textAlign: 'center' }}
-                        >
-                          {title}
-                        </Label>
-                      </View>
-                    </View>
-                    <View style={styles.headerSideRight}>
-                      {!stackedHeader && headerAction}
-                    </View>
-                  </View>
-                ) : (
-                  <View style={[row, { gap: 10, flexWrap: 'nowrap' }]}>
-                    {backButton}
-                    <Label
-                      bold
-                      size={fullWidth || headerAction ? 22 : 26}
-                      accessibilityRole="header"
-                      style={{ flexGrow: 1, flexShrink: 1, letterSpacing: -0.8 }}
-                    >
-                      {title}
-                    </Label>
-                    {!stackedHeader && headerAction}
-                  </View>
-                )}
+              <View style={{ gap: SPACING.xs, paddingHorizontal: fullWidth ? SPACING.xs : 0 }}>
+                <View style={[row, styles.standardHeaderRow]}>
+                  {backButton}
+                  <Label
+                    bold
+                    size={fullWidth || headerAction ? 22 : 24}
+                    accessibilityRole="header"
+                    style={{ flexGrow: 1, flexShrink: 1, letterSpacing: -0.6 }}
+                  >
+                    {title}
+                  </Label>
+                  {!stackedHeader && headerAction}
+                </View>
                 {stackedHeader && <View style={{ alignSelf: 'flex-end' }}>{headerAction}</View>}
               </View>
             )}
             {children}
           </View>
         </ScrollView>
-      </KeyboardAvoidingView>
-      {footer}
+        {footer}
+      </Animated.View>
     </View>
   );
 }
@@ -146,61 +125,28 @@ const styles = StyleSheet.create({
   viewport: { flex: 1 },
   scrollContent: { flexGrow: 1, alignItems: 'center' },
   centeredContent: { justifyContent: 'center' },
-  pillHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 42,
-    width: '100%',
-    gap: 8,
-  },
-  headerSideLeft: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-start',
-  },
-  headerSideRight: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-  },
-  titlePillCenter: {
-    flexShrink: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  titlePill: {
-    backgroundColor: forest,
-    borderWidth: 1.5,
-    borderColor: forestLime,
-    borderRadius: 999,
-    paddingHorizontal: 15,
-    paddingVertical: 6,
-    shadowColor: '#1a3c0e',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.16,
-    shadowRadius: 8,
-    elevation: 3,
-    maxWidth: '100%',
+  standardHeaderRow: {
+    minHeight: HEADER_HEIGHT - 12,
+    gap: SPACING.md,
+    flexWrap: 'nowrap',
   },
   pageContent: {
     width: '100%',
-    maxWidth: 620,
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 116,
-    gap: 12,
+    maxWidth: SCREEN_PADDING.maxWidth,
+    paddingHorizontal: SCREEN_PADDING.horizontal,
+    paddingTop: SCREEN_PADDING.top,
+    paddingBottom: 112,
+    gap: SPACING.lg,
   },
   fullWidthContent: {
     flexGrow: 1,
     width: '100%',
-    paddingHorizontal: 6,
-    paddingTop: 6,
-    paddingBottom: 20,
-    gap: 8,
+    paddingHorizontal: SPACING.sm,
+    paddingTop: SPACING.sm,
+    paddingBottom: SPACING.xl,
+    gap: SPACING.sm,
   },
-  fullWidthWithFooter: {
-    paddingBottom: 6,
+  withFooter: {
+    paddingBottom: SPACING.sm,
   },
 });

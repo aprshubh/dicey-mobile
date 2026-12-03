@@ -1,5 +1,5 @@
 import { useCallback, useState, useEffect, useRef, type ReactNode } from 'react';
-import { Alert, Pressable, RefreshControl, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Alert, RefreshControl, StyleSheet, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { SignedIn } from '../account/AuthScreen';
 import { friendsApi, type UserSearchResult } from './api';
@@ -7,12 +7,12 @@ import { joinRoomFromInvite } from '../rooms/room-links';
 import { dismissRoomInvite, refreshFriends } from './refresh-friends';
 import { gameName } from '../game/game-name';
 import { useAccount } from '../account/account-store';
-import { AvatarCircle, Btn, Label } from '../../shared/ui/primitives';
+import { AvatarCircle, Btn, Label, SegmentedControl } from '../../shared/ui/primitives';
 import { Field } from '../../shared/ui/fields';
 import { EmptyState, ErrorState, SkeletonListRow, StatusBanner } from '../../shared/ui/FeedbackStates';
-import { hapticSelect } from '../../shared/ui/haptics';
 import { Screen } from '../../shared/ui/Screen';
-import { ink, lime, row, useTheme } from '../../shared/ui/theme';
+import { lime, row, useTheme } from '../../shared/ui/theme';
+import { RADIUS, SPACING } from '../../shared/ui/tokens';
 import { useAction } from '../../shared/hooks/useAction';
 
 const tabs = ['Friends', 'Incoming', 'Outgoing', 'Invites'] as const;
@@ -39,9 +39,6 @@ function FriendRow({ name, detail, children }: { name: string; detail?: string; 
 }
 
 function Friends() {
-  const t = useTheme();
-  const { width, fontScale } = useWindowDimensions();
-  const wrapTabs = width / fontScale < 300;
   const data = useAccount((s) => s.friends),
     [tab, setTab] = useState<(typeof tabs)[number]>('Friends'),
     [query, setQuery] = useState(''),
@@ -120,7 +117,6 @@ function Friends() {
     <Screen
       title="Friends & invites"
       back={false}
-      showFooterDice={false}
       refreshControl={
         <RefreshControl refreshing={pullRefreshing} onRefresh={() => void refresh(true)} />
       }
@@ -171,37 +167,17 @@ function Friends() {
           </FriendRow>
         ))}
       </View>
-      <View accessibilityRole="radiogroup" accessibilityLabel="Friends and requests" style={[row, { gap: 4 }]}>
-        {tabs.map((value) => {
-          const selected = tab === value;
-          const count =
-            value === 'Incoming'
-              ? (data?.incomingRequests.length ?? 0)
-              : value === 'Invites'
-                ? (data?.roomInvites.length ?? 0)
-                : 0;
-          const title = count > 0 ? `${value} (${count})` : value;
-          return (
-            <Pressable
-              key={value}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: selected }}
-              aria-checked={selected}
-              onPress={() => {
-                if (tab !== value) hapticSelect();
-                setTab(value);
-              }}
-              style={({ pressed }) => [
-                styles.tab,
-                wrapTabs && styles.wrappedTab,
-                { backgroundColor: selected ? lime : t.surface, borderColor: selected ? ink : t.line, opacity: pressed ? 0.7 : 1 },
-              ]}
-            >
-              <Label size={13} bold color={selected ? ink : t.ink}>{title}</Label>
-            </Pressable>
-          );
-        })}
-      </View>
+      <SegmentedControl
+        accessibilityLabel="Friends and requests"
+        compact
+        values={tabs}
+        value={tab}
+        onChange={setTab}
+        counts={{
+          Incoming: data?.incomingRequests.length ?? 0,
+          Invites: data?.roomInvites.length ?? 0,
+        }}
+      />
       {!!a.message && <StatusBanner tone="success" message={a.message} />}
       {!!refreshError && (
         <ErrorState
@@ -312,29 +288,17 @@ const styles = StyleSheet.create({
   item: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    padding: 11,
-    marginBottom: 8,
-    borderRadius: 17,
-    borderWidth: 1.2,
-    shadowColor: '#1b2c15',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 7,
-    elevation: 2,
+    gap: SPACING.md,
+    padding: SPACING.md,
+    marginBottom: SPACING.sm,
+    borderRadius: RADIUS.lg,
+    borderWidth: 1,
+    shadowColor: '#111315',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    elevation: 1,
   },
-  tab: {
-    flexGrow: 1,
-    flexBasis: '22%',
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 42,
-    paddingHorizontal: 6,
-    paddingVertical: 5,
-    borderRadius: 13,
-    borderWidth: 1.4,
-  },
-  wrappedTab: { flexBasis: '46%' },
 });
 
 export default function FriendsRoute() {

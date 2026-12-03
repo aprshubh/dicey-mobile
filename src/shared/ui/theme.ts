@@ -1,20 +1,29 @@
 import { useColorScheme, type ViewStyle } from 'react-native';
 import { usePrefs } from '../../features/settings/preferences';
 
-export const lime = '#b3f218';
-export const limeBorder = '#8ee024';
-export const ink = '#141916';
-export const forest = '#1f5d10';
-export const forestMid = '#2c6812';
-export const forestLime = '#d2ff62';
+/**
+ * Refined Dicey brand accent tokens.
+ * Primary CTA uses controlled lime (#C4F238) on neutral surfaces.
+ */
+export const lime = '#C4F238';
+export const limePressed = '#AFD92D';
+export const limeBorder = '#A8D826';
+export const ink = '#19211B';
+export const forest = '#1F5D10';
+export const forestMid = '#2C6812';
+export const forestLime = '#D2FF62';
 
 export interface AppTheme {
   readonly dark: boolean;
   readonly bg: string;
   readonly surface: string;
   readonly muted: string;
+  readonly primary: string;
+  readonly primaryPressed: string;
+  readonly primaryInk: string;
   readonly softGreen: string;
   readonly softGreenInk: string;
+  readonly softGreenBorder: string;
   readonly peachBg: string;
   readonly peachBorder: string;
   readonly skyBg: string;
@@ -25,6 +34,10 @@ export interface AppTheme {
   readonly soft: string;
   readonly line: string;
   readonly divider: string;
+  readonly success: string;
+  readonly info: string;
+  readonly infoBg: string;
+  readonly infoBorder: string;
   readonly danger: string;
   readonly dangerEdge: string;
   readonly dangerBg: string;
@@ -37,62 +50,84 @@ export interface AppTheme {
   readonly skeletonHighlight: string;
 }
 
+/**
+ * Light theme — Warm neutral.
+ */
 export const LIGHT_THEME: AppTheme = Object.freeze({
   dark: false,
-  bg: '#faf7ef',
-  surface: '#ffffff',
-  muted: '#f2efe4',
-  softGreen: '#e4f2d0',
-  softGreenInk: '#2c6812',
-  peachBg: '#ffefd6',
-  peachBorder: '#eed0a4',
-  skyBg: '#e8f3ff',
-  skyBorder: '#b8d5fb',
-  mintBg: '#e9f7d6',
-  mintBorder: '#c2e68f',
+  bg: '#F6F5F0',
+  surface: '#FFFFFF',
+  muted: '#ECEEE8',
+  primary: lime,
+  primaryPressed: limePressed,
+  primaryInk: ink,
+  softGreen: '#EAF5D0',
+  softGreenInk: '#285C12',
+  softGreenBorder: '#CBE396',
+  peachBg: '#FFF1DC',
+  peachBorder: '#EED6B0',
+  skyBg: '#EAF3FF',
+  skyBorder: '#C0D8FA',
+  mintBg: '#EAF5D0',
+  mintBorder: '#C7E393',
   ink,
-  soft: '#586259',
-  line: '#e2e8d7',
-  divider: '#e5e3d8',
-  danger: '#dc2626',
-  dangerEdge: '#991b1b',
-  dangerBg: '#fef2f2',
-  dangerBorder: '#fecaca',
-  warning: '#b45309',
-  warningBg: '#fffbeb',
-  warningBorder: '#fde68a',
-  overlay: 'rgba(14, 24, 12, 0.56)',
-  skeleton: '#e9e6db',
-  skeletonHighlight: '#f4f1e8',
+  soft: '#646B63',
+  line: '#DDE1D8',
+  divider: '#E5E8E0',
+  success: '#16A34A',
+  info: '#2563EB',
+  infoBg: '#EFF6FF',
+  infoBorder: '#BFDBFE',
+  danger: '#DC2626',
+  dangerEdge: '#B91C1C',
+  dangerBg: '#FEF2F2',
+  dangerBorder: '#FECACA',
+  warning: '#D97706',
+  warningBg: '#FFFBEB',
+  warningBorder: '#FDE68A',
+  overlay: 'rgba(17, 19, 21, 0.48)',
+  skeleton: '#E6E8E2',
+  skeletonHighlight: '#F0F1EC',
 });
 
+/**
+ * Dark theme — Soft graphite.
+ */
 export const DARK_THEME: AppTheme = Object.freeze({
   dark: true,
-  bg: '#121613',
-  surface: '#1c221d',
-  muted: '#242c26',
-  softGreen: 'rgba(142, 224, 36, 0.16)',
-  softGreenInk: '#a8eb34',
-  peachBg: '#2a2218',
-  peachBorder: 'rgba(240, 200, 140, 0.24)',
-  skyBg: '#162234',
-  skyBorder: 'rgba(140, 190, 255, 0.24)',
-  mintBg: '#182a1a',
-  mintBorder: 'rgba(142, 224, 36, 0.26)',
-  ink: '#f4f6f2',
-  soft: '#a5b0a6',
-  line: '#2d372f',
-  divider: '#2a342c',
-  danger: '#ef4444',
-  dangerEdge: '#b91c1c',
-  dangerBg: 'rgba(239, 68, 68, 0.14)',
-  dangerBorder: 'rgba(239, 68, 68, 0.32)',
-  warning: '#fbbf24',
-  warningBg: 'rgba(251, 191, 36, 0.14)',
-  warningBorder: 'rgba(251, 191, 36, 0.3)',
-  overlay: 'rgba(5, 10, 6, 0.78)',
-  skeleton: '#232b25',
-  skeletonHighlight: '#2d3730',
+  bg: '#111315',
+  surface: '#1B1E21',
+  muted: '#25292D',
+  primary: lime,
+  primaryPressed: limePressed,
+  primaryInk: ink,
+  softGreen: '#2B3820',
+  softGreenInk: '#C4F238',
+  softGreenBorder: '#43592E',
+  peachBg: '#27211A',
+  peachBorder: '#463A2B',
+  skyBg: '#182332',
+  skyBorder: '#2A3F5B',
+  mintBg: '#1F2C19',
+  mintBorder: '#39522B',
+  ink: '#F4F5F0',
+  soft: '#A1A8A0',
+  line: '#34393D',
+  divider: '#2A2F33',
+  success: '#22C55E',
+  info: '#3B82F6',
+  infoBg: 'rgba(37, 99, 235, 0.16)',
+  infoBorder: 'rgba(59, 130, 246, 0.32)',
+  danger: '#EF4444',
+  dangerEdge: '#DC2626',
+  dangerBg: 'rgba(220, 38, 38, 0.16)',
+  dangerBorder: 'rgba(239, 68, 68, 0.34)',
+  warning: '#F59E0B',
+  warningBg: 'rgba(217, 119, 6, 0.16)',
+  warningBorder: 'rgba(245, 158, 11, 0.32)',
+  overlay: 'rgba(5, 7, 9, 0.74)',
+  skeleton: '#23272B',
+  skeletonHighlight: '#2E3338',
 });
 
 /**

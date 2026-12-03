@@ -2,7 +2,7 @@ import type { SnlMoveTransition } from '../../shared/domain/types';
 import { squareToPixel, type Point2D } from './snakes-and-ladders/snl.coordinates';
 
 export const DICE_ROLL_MS = 860;
-export const DICE_SETTLE_MS = 960;
+export const DICE_MIN_LANDING_MS = 180;
 export const LUDO_HOP_MS = 212;
 
 export function snlTiming(move: SnlMoveTransition, end: Point2D = squareToPixel(move.finalTo)) {

@@ -6,6 +6,7 @@ export type VoiceState = {
   micOn: boolean;
   micBusy: boolean;
   speakerOn: boolean;
+  playbackBlocked: boolean;
   mutedPeers: Record<string, boolean>;
   remoteMic: Record<string, boolean>;
   speaking: Record<string, boolean>;
@@ -13,7 +14,7 @@ export type VoiceState = {
 };
 
 export const initialVoiceState: VoiceState = {
-  micOn: false, micBusy: false, speakerOn: true, mutedPeers: {}, remoteMic: {}, speaking: {}, error: '',
+  micOn: false, micBusy: false, speakerOn: true, playbackBlocked: false, mutedPeers: {}, remoteMic: {}, speaking: {}, error: '',
 };
 
 type VoiceTransport = Pick<RealtimeClient, 'addListener' | 'sendVoiceState' | 'sendVoiceSyncRequest' | 'sendVoiceSignal'>;
@@ -67,6 +68,8 @@ export class RoomVoiceSession {
   private volume = 0.95;
   private readonly stun = iceServers();
   private relay: RTCIceServer[] = [];
+  private relayPending: Promise<void> | null = null;
+  private blockedOutputs = new Set<string>();
   private readonly unsubscribe: () => void;
   private readonly meter: ReturnType<typeof setInterval>;
 
@@ -78,7 +81,7 @@ export class RoomVoiceSession {
     private readonly onState: (state: VoiceState) => void,
   ) {
     this.unsubscribe = transport.addListener(this.receive);
-    this.meter = setInterval(() => void this.checkSpeaking(), 200);
+    this.meter = setInterval(() => void this.checkSpeaking(), 300);
   }
 
   private update(next: Partial<VoiceState>) {
@@ -87,12 +90,44 @@ export class RoomVoiceSession {
     this.onState(this.state);
   }
 
+  setRelayPending(promise: Promise<void>) {
+    if (this.disposed) return;
+    this.relayPending = promise;
+  }
+
+  private async waitForRelay(timeoutMs = 1500): Promise<void> {
+    const pending = this.relayPending;
+    if (!pending) return;
+    await Promise.race([
+      pending,
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  }
+
   setRelayServers(servers: RTCIceServer[]) {
     if (this.disposed) return;
     this.relay = servers;
     const config = { iceServers: [...this.stun, ...this.relay] };
-    for (const { pc } of this.peers.values()) {
-      pc.setConfiguration?.(config);
+    for (const [id, peer] of [...this.peers.entries()]) {
+      try {
+        peer.pc.setConfiguration?.(config);
+      } catch {
+        // Ignore if peer closed concurrently or runtime rejects setConfiguration.
+      }
+      if (servers.length > 0 && peer.pc.connectionState !== 'connected') {
+        if (peer.pc.signalingState === 'stable' && typeof peer.pc.restartIce === 'function') {
+          try {
+            peer.pc.restartIce();
+            this.scheduleRecovery(id, peer, 5000);
+          } catch {
+            this.recoverPeer(id);
+          }
+        } else if (peer.pc.connectionState === 'failed' || peer.pc.connectionState === 'disconnected') {
+          this.recoverPeer(id);
+        }
+      }
     }
   }
 
@@ -147,8 +182,31 @@ export class RoomVoiceSession {
     }
   }
 
+  private setOutputBlocked(id: string, blocked: boolean) {
+    if (blocked && this.isAudible(id)) {
+      this.blockedOutputs.add(id);
+    } else {
+      this.blockedOutputs.delete(id);
+    }
+    const playbackBlocked = this.state.speakerOn && this.blockedOutputs.size > 0;
+    if (playbackBlocked !== this.state.playbackBlocked) {
+      this.update({ playbackBlocked });
+    }
+  }
+
   readonly toggleSpeaker = () => {
-    this.update({ speakerOn: !this.state.speakerOn });
+    // If browser blocked autoplay while speaker is already ON, first tap unlocks playback instead of muting.
+    if (this.state.speakerOn && this.state.playbackBlocked) {
+      this.syncOutput();
+      return;
+    }
+    const nextSpeakerOn = !this.state.speakerOn;
+    if (!nextSpeakerOn) this.blockedOutputs.clear();
+    this.update({ speakerOn: nextSpeakerOn, playbackBlocked: false });
+    this.syncOutput();
+  };
+
+  readonly unlockAudio = () => {
     this.syncOutput();
   };
 
@@ -176,14 +234,15 @@ export class RoomVoiceSession {
     this.update({ micBusy: true, error: '' });
     let stream: MediaStream;
     try {
-      stream = await this.runtime.captureMic();
+      [stream] = await Promise.all([this.runtime.captureMic(), this.waitForRelay()]);
     } catch (error) {
       if (generation !== this.micGeneration) return;
       const name = error instanceof Error ? error.name : '';
+      const detail = error instanceof Error ? error.message.trim() : '';
       this.update({
         micBusy: false,
         error: /NotAllowed|PermissionDenied|Security/.test(name)
-          ? 'Allow microphone access in your device or browser settings.'
+          ? detail || 'Allow microphone access in your device or browser settings.'
           : 'Could not access the microphone.',
       });
       return;
@@ -234,6 +293,46 @@ export class RoomVoiceSession {
     }
   }
 
+  private recoverPeer(id: string) {
+    this.removePeer(id);
+    if (!this.active || this.disposed || !this.members.has(id)) return;
+    if (this.state.micOn) {
+      this.ensurePeer(id);
+    } else {
+      this.transport.sendVoiceSyncRequest(this.roomId);
+    }
+  }
+
+  private scheduleRecovery(id: string, peer: Peer, delayMs = 3500) {
+    if (peer.reconnectTimer) {
+      clearTimeout(peer.reconnectTimer);
+      peer.reconnectTimer = undefined;
+    }
+    peer.reconnectTimer = setTimeout(() => {
+      peer.reconnectTimer = undefined;
+      if (this.peers.get(id) !== peer || peer.pc.connectionState === 'connected') return;
+      if (!peer.restartAttempted && typeof peer.pc.restartIce === 'function') {
+        peer.restartAttempted = true;
+        if (peer.pc.signalingState !== 'stable') {
+          // Cannot issue an ICE-restart offer while a prior offer is still pending; recreate cleanly.
+          this.recoverPeer(id);
+          return;
+        }
+        try {
+          peer.pc.restartIce();
+          // Always arm a fallback timer so a stalled restart cannot leave the peer stuck silently.
+          this.scheduleRecovery(id, peer, 5000);
+        } catch {
+          trackEvent('voice_peer_connection_failed');
+          this.recoverPeer(id);
+        }
+      } else {
+        trackEvent('voice_peer_connection_failed');
+        this.recoverPeer(id);
+      }
+    }, delayMs);
+  }
+
   private ensurePeer(id: string): Peer | undefined {
     if (!this.active || this.disposed || !this.members.has(id)) return;
     const existing = this.peers.get(id);
@@ -261,12 +360,20 @@ export class RoomVoiceSession {
     pc.ontrack = (event) => {
       if (this.peers.get(id) !== peer || event.track.kind !== 'audio') return;
       peer.output?.close();
-      peer.output = this.runtime.play(event);
+      peer.output = this.runtime.play(event, (blocked) => {
+        if (this.peers.get(id) === peer) this.setOutputBlocked(id, blocked);
+      });
       this.syncOutput();
     };
     pc.onnegotiationneeded = () => {
       this.queue(id, async () => {
-        if (this.peers.get(id) !== peer || pc.signalingState !== 'stable') return;
+        if (this.peers.get(id) !== peer) return;
+        if (pc.signalingState !== 'stable') {
+          if (peer.restartAttempted || pc.connectionState === 'failed') {
+            this.recoverPeer(id);
+          }
+          return;
+        }
         peer.makingOffer = true;
         try {
           const offer = await pc.createOffer();
@@ -286,17 +393,7 @@ export class RoomVoiceSession {
       } else if (
         !peer.reconnectTimer && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')
       ) {
-        peer.reconnectTimer = setTimeout(() => {
-          peer.reconnectTimer = undefined;
-          if (this.peers.get(id) !== peer || pc.connectionState === 'connected') return;
-          if (!peer.restartAttempted && typeof pc.restartIce === 'function') {
-            peer.restartAttempted = true;
-            pc.restartIce();
-          } else {
-            trackEvent('voice_peer_connection_failed');
-            this.removePeer(id);
-          }
-        }, 3500);
+        this.scheduleRecovery(id, peer, 3500);
       }
     };
     this.attachMic(pc);
@@ -373,6 +470,19 @@ export class RoomVoiceSession {
   }
 
   private receive = (event: RealtimeEvent) => {
+    if (event.type === 'session:replaced') {
+      this.stopMic();
+      this.closePeers();
+      this.update({ error: event.message ?? 'Your account was opened on another device.' });
+      return;
+    }
+    if (
+      event.type === 'error' &&
+      (event.code === 'VOICE_RATE_LIMITED' || event.code === 'VOICE_SIGNAL_FAILED')
+    ) {
+      this.update({ error: event.message ?? 'Voice signaling failed. Please try again.' });
+      return;
+    }
     if (!this.active || event.roomId !== this.roomId) return;
     if (event.type === 'room:subscribed') {
       this.closePeers();
@@ -394,6 +504,13 @@ export class RoomVoiceSession {
       this.removePeer(id);
     } else if (event.type === 'voice:state') {
       this.update({ remoteMic: { ...this.state.remoteMic, [id]: !!event.micOn } });
+      if (this.state.micOn) {
+        const peer = this.peers.get(id);
+        if (!peer || peer.pc.connectionState === 'failed' || peer.pc.connectionState === 'closed') {
+          if (peer) this.removePeer(id);
+          this.ensurePeer(id);
+        }
+      }
     } else if (event.type === 'voice:offer' || event.type === 'voice:answer') {
       const sdp = event.payload?.sdp;
       if (sdp && typeof sdp.sdp === 'string' && event.type === 'voice:' + sdp.type) {
@@ -409,10 +526,29 @@ export class RoomVoiceSession {
 
   private async checkSpeaking() {
     if (!this.active || this.statPending || this.disposed) return;
+    if (this.peers.size === 0) {
+      if (this.lastSpeaking.size > 0 || Object.keys(this.state.speaking).length > 0) {
+        this.lastSpeaking.clear();
+        this.update({ speaking: {} });
+      }
+      return;
+    }
+    const candidates = [...this.peers].filter(([id, peer]) => {
+      const conn = peer.pc.connectionState;
+      const connected = conn === undefined || conn === 'connected';
+      return connected && (this.state.micOn || this.isAudible(id));
+    });
+    if (candidates.length === 0) {
+      if (this.lastSpeaking.size > 0 || Object.keys(this.state.speaking).length > 0) {
+        this.lastSpeaking.clear();
+        this.update({ speaking: {} });
+      }
+      return;
+    }
     this.statPending = true;
     const levels = new Map<string, number>();
     try {
-      await Promise.all([...this.peers].map(async ([id, peer]) => {
+      await Promise.all(candidates.map(async ([id, peer]) => {
         try {
           const reports = await peer.pc.getStats();
           if (this.peers.get(id) !== peer) return;
@@ -432,7 +568,7 @@ export class RoomVoiceSession {
       const speaking: Record<string, boolean> = {};
       for (const [id, last] of this.lastSpeaking) {
         const allowed = id === this.userId ? this.state.micOn : this.isAudible(id);
-        if (now - last < 340 && allowed) speaking[id] = true;
+        if (now - last < 450 && allowed) speaking[id] = true;
         else this.lastSpeaking.delete(id);
       }
       const ids = Object.keys(speaking);
@@ -447,6 +583,7 @@ export class RoomVoiceSession {
   private removePeer(id: string) {
     this.earlyIce.delete(id);
     this.lastSpeaking.delete(id);
+    this.setOutputBlocked(id, false);
     const peer = this.peers.get(id);
     if (peer) {
       this.peers.delete(id);
@@ -471,8 +608,13 @@ export class RoomVoiceSession {
     this.inbound.clear();
     this.earlyIce.clear();
     this.lastSpeaking.clear();
-    if (Object.keys(this.state.remoteMic).length || Object.keys(this.state.speaking).length) {
-      this.update({ remoteMic: {}, speaking: {} });
+    this.blockedOutputs.clear();
+    if (
+      Object.keys(this.state.remoteMic).length ||
+      Object.keys(this.state.speaking).length ||
+      this.state.playbackBlocked
+    ) {
+      this.update({ remoteMic: {}, speaking: {}, playbackBlocked: false });
     }
   }
 

@@ -1,8 +1,9 @@
 import { forwardRef, useState } from 'react';
 import { Platform, TextInput, View, type TextInputProps } from 'react-native';
 import { BottomSheetTextInput } from '@gorhom/bottom-sheet';
-import { Btn, Label } from './primitives';
-import { limeBorder, row, useTheme } from './theme';
+import { Btn, Label, SegmentedControl } from './primitives';
+import { forestMid, lime, row, useTheme } from './theme';
+import { RADIUS, SPACING } from './tokens';
 
 export type FieldHandle = { focus: () => void };
 
@@ -29,9 +30,10 @@ export const Field = forwardRef<FieldHandle, FieldProps>(function Field(
   const [focused, setFocused] = useState(false);
   // The sheet input uses native keyboard focus APIs that React Native Web lacks.
   const Input = inSheet && Platform.OS !== 'web' ? BottomSheetTextInput : TextInput;
-  const borderColor = error ? t.danger : focused ? limeBorder : t.line;
+  const focusColor = t.dark ? lime : forestMid;
+  const borderColor = error ? t.danger : focused ? focusColor : t.line;
   return (
-    <View style={{ gap: 5 }}>
+    <View style={{ gap: 6 }}>
       {!hideTitle && (
         <Label bold size={12.5} color={error ? t.danger : t.soft}>
           {title}
@@ -54,14 +56,14 @@ export const Field = forwardRef<FieldHandle, FieldProps>(function Field(
         style={[
           {
             color: t.ink,
-            backgroundColor: t.surface,
+            backgroundColor: t.muted,
             borderColor,
-            borderWidth: focused || error ? 2 : 1.3,
-            borderRadius: 14,
-            minHeight: 46,
-            paddingHorizontal: 14,
+            borderWidth: focused || error ? 1.5 : 1,
+            borderRadius: RADIUS.input,
+            minHeight: 48,
+            paddingHorizontal: SPACING.md + 2,
             fontFamily: 'SpaceGrotesk_500Medium',
-            fontSize: 15.5,
+            fontSize: 15,
           },
           props.style,
         ]}
@@ -91,19 +93,39 @@ export function Choices<T extends string | number>({
   compact?: boolean;
 }) {
   const t = useTheme();
+  const useSegmented = values.length <= 4 && values.every((v) => format(v).length <= 18);
+
+  if (useSegmented) {
+    return (
+      <View style={{ gap: 6 }}>
+        <Label bold size={13} color={t.soft}>
+          {title}
+        </Label>
+        <SegmentedControl
+          accessibilityLabel={title}
+          values={values}
+          value={value}
+          onChange={onPick}
+          format={format}
+          compact={compact}
+        />
+      </View>
+    );
+  }
+
   return (
-    <View style={compact ? row : { gap: 7 }}>
-      <Label bold size={14} color={t.ink}>
+    <View style={{ gap: 8 }}>
+      <Label bold size={13} color={t.soft}>
         {title}
       </Label>
       <View
         accessibilityRole="radiogroup"
         accessibilityLabel={title}
-        style={[row, compact && { gap: 6, maxWidth: '100%' }]}
+        style={[row, { gap: 8 }]}
       >
         {values.map((v) => (
           <Btn
-            key={v}
+            key={String(v)}
             title={format(v)}
             selected={v === value}
             compact={compact}

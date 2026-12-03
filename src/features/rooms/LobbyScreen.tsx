@@ -10,11 +10,13 @@ import { useMatchOptions } from '../game/setup/useMatchOptions';
 import { Sheet } from '../../shared/ui/Sheet';
 import { cleanCode, openRoom } from './room-links';
 import type { PublicRoomSummary } from '../../shared/domain/types';
-import { AvatarCircle, Btn, Card, Label } from '../../shared/ui/primitives';
+import { AvatarCircle, Btn, Card, Label, PillBadge } from '../../shared/ui/primitives';
 import { Choices, Field } from '../../shared/ui/fields';
 import { EmptyState, ErrorState, SkeletonListRow, StatusBanner } from '../../shared/ui/FeedbackStates';
 import { Screen } from '../../shared/ui/Screen';
-import { lime, row, useTheme } from '../../shared/ui/theme';
+import { StickyHeader } from '../../shared/ui/StickyHeader';
+import { StickyFooterShell } from '../../shared/ui/StickyFooterShell';
+import { lime, useTheme } from '../../shared/ui/theme';
 import { useAction } from '../../shared/hooks/useAction';
 
 function roomFormat(room: PublicRoomSummary) {
@@ -58,21 +60,44 @@ function Lobby() {
     }, [refresh]),
   );
   const join = (v: string) => a.run(async () => openRoom(await roomsApi.joinRoom(v)));
+  const openCreate = () => {
+    a.setMessage('');
+    setCreate(true);
+  };
   return (
     <Screen
-      title="Online lobby"
-      headerAction={
-        <Btn
-          compact
-          title="Create"
-          label="Create room"
-          accent={lime}
-          disabled={a.busy}
-          onPress={() => {
-            a.setMessage('');
-            setCreate(true);
-          }}
+      header={
+        <StickyHeader
+          testID="lobby-header"
+          title="Online lobby"
+          action={{ icon: 'refresh', label: 'Refresh rooms', disabled: loading, onPress: () => void refresh(false) }}
         />
+      }
+      footer={
+        <StickyFooterShell testID="lobby-footer">
+          {a.busy && !create && <StatusBanner tone="info" message="Connecting to room…" />}
+          {!!a.message && !create && <ErrorState message={a.message} />}
+          <Btn title="Create room" variant="primary" disabled={a.busy} onPress={openCreate} />
+          <View style={styles.joinRow}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Field
+                title="Room code"
+                hideTitle
+                placeholder="Room code"
+                autoCapitalize="characters"
+                autoCorrect={false}
+                returnKeyType="go"
+                editable={!a.busy}
+                value={code}
+                onChangeText={(v) => setCode(cleanCode(v))}
+                onSubmitEditing={() => {
+                  if (code.length === 6 && !a.busy) void join(code);
+                }}
+              />
+            </View>
+            <Btn compact title="Join" label="Join room" disabled={code.length !== 6 || a.busy} onPress={() => join(code)} />
+          </View>
+        </StickyFooterShell>
       }
       refreshControl={
         <RefreshControl refreshing={pullRefreshing} onRefresh={() => void refresh(true)} />
@@ -85,34 +110,8 @@ function Lobby() {
           onPress={() => router.replace({ pathname: '/room/[id]', params: { id: lastRoom } })}
         />
       )}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Field
-            title="Room code"
-            hideTitle
-            placeholder="Room code"
-            autoCapitalize="characters"
-            autoCorrect={false}
-            returnKeyType="go"
-            editable={!a.busy}
-            value={code}
-            onChangeText={(v) => setCode(cleanCode(v))}
-            onSubmitEditing={() => {
-              if (code.length === 6 && !a.busy) void join(code);
-            }}
-          />
-        </View>
-        <Btn compact title="Join" label="Join room" disabled={code.length !== 6 || a.busy} onPress={() => join(code)} />
-      </View>
-      {a.busy && !create && <StatusBanner tone="info" message="Connecting to room…" />}
-      {!!a.message && !create && <ErrorState message={a.message} />}
       <View style={{ gap: 8 }}>
-        <View style={[row, { justifyContent: 'space-between' }]}>
-          <Label bold size={18} accessibilityRole="header">
-            Public rooms
-          </Label>
-          <Btn compact title={loading ? 'Refreshing…' : 'Refresh'} disabled={loading} onPress={() => void refresh(false)} />
-        </View>
+        <Label bold size={18} accessibilityRole="header">Public rooms</Label>
         {!!error && <ErrorState message={error} onRetry={() => void refresh(false)} busy={loading} />}
         {!rooms.length && !error && loading && (
           <View style={{ gap: 8 }}>
@@ -125,21 +124,21 @@ function Lobby() {
           <EmptyState
             title="No public rooms open"
             description="Create a public room for anyone to join, or start a private table and share your code."
-            actionLabel="Create room"
-            onAction={() => {
-              a.setMessage('');
-              setCreate(true);
-            }}
           />
         )}
         <View style={{ gap: 8 }}>
           {rooms.map((r) => (
             <Card key={r.id} style={styles.room}>
-              <AvatarCircle name={r.ownerName} size={38} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Label bold size={15.5}>{gameName(r.gameType)}</Label>
+              <AvatarCircle name={r.ownerName} size={40} />
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Label bold size={15.5} numberOfLines={1} style={{ flexShrink: 1 }}>
+                    {gameName(r.gameType)}
+                  </Label>
+                  <PillBadge text={`${r.playerCount}/${r.maxPlayers}`} />
+                </View>
                 <Label size={12.5} color={t.soft} numberOfLines={1}>
-                  {r.ownerName} · {r.playerCount}/{r.maxPlayers} players · {roomFormat(r)}
+                  {r.ownerName} · {roomFormat(r)}
                 </Label>
               </View>
               <Btn compact title="Join" label={`Join room ${r.code}`} disabled={a.busy} onPress={() => join(r.code)} />
@@ -190,6 +189,7 @@ function Lobby() {
   );
 }
 const styles = StyleSheet.create({
+  joinRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   room: {
     flexDirection: 'row',
     alignItems: 'center',

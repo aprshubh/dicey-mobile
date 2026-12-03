@@ -59,6 +59,7 @@ export class RealtimeClient {
   private connectionStatus: RealtimeConnectionStatus = 'disconnected';
   private latencyMs: number | null = null;
   private chatHistoryByRoom = new Map<string, { messages: ChatMessage[]; historyLoaded: boolean }>();
+  private chatRoundByRoom = new Map<string, number>();
 
   getConnectionStatus(): RealtimeConnectionStatus {
     return this.connectionStatus;
@@ -70,6 +71,10 @@ export class RealtimeClient {
 
   getCachedChatHistory(roomId: string) {
     return this.chatHistoryByRoom.get(roomId) ?? null;
+  }
+
+  clearCachedChatHistory(roomId: string) {
+    this.chatHistoryByRoom.delete(roomId);
   }
 
   private cacheChat(roomId: string, messages: ChatMessage[], isHistory = false) {
@@ -187,6 +192,14 @@ export class RealtimeClient {
         if (data.serverTime) {
           syncServerClock(data.serverTime);
         }
+        if ((data.type === 'room:snapshot' || data.type === 'room:updated') && data.room) {
+          const nextRound = data.room.round ?? 1;
+          const prevRound = this.chatRoundByRoom.get(data.room.id);
+          if (prevRound !== undefined && nextRound > prevRound) {
+            this.chatHistoryByRoom.delete(data.room.id);
+          }
+          this.chatRoundByRoom.set(data.room.id, nextRound);
+        }
         if (data.type === 'room:chat-history' && data.roomId && Array.isArray(data.messages)) {
           this.cacheChat(data.roomId, data.messages, true);
         } else if (data.type === 'room:chat' && data.roomId && data.chatMessage) {
@@ -201,19 +214,25 @@ export class RealtimeClient {
             latencyMs: this.latencyMs,
           });
         }
+        if (data.type === 'session:replaced') {
+          this.shouldReconnect = false;
+        }
         this.emit(data);
       } catch {
         // ignore non-json
       }
     };
 
-    socket.onclose = () => {
+    socket.onclose = (closeEvent) => {
       if (this.socket !== socket) return;
       this.socket = null;
       this.subscribedRoomId = null;
       this.clearSubscribeAckTimer();
       this.latencyMs = null;
       this.stopPing();
+      if (closeEvent?.code === 4001) {
+        this.shouldReconnect = false;
+      }
       if (this.shouldReconnect && this.connectionGeneration === generation) {
         this.disconnectedAt ??= performance.now();
         this.setConnectionStatus('reconnecting');
@@ -390,6 +409,7 @@ export class RealtimeClient {
     this.subscribedRoomId = null;
     this.clearSubscribeAckTimer();
     this.chatHistoryByRoom.clear();
+    this.chatRoundByRoom.clear();
     this.setConnectionStatus('disconnected');
   }
 }
